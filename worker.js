@@ -579,48 +579,46 @@ async function groupPicker(chat, uid, env, q) {
 async function safeTest(panel, env) {
   try {
     const headers = {
-      "Accept": "application/json"
+      Accept: "application/json"
     };
 
     let url = panel.url;
 
     if (panel.auth_type === "bearer") {
-      const token = env[panel.secret_name];
-      if (!token) throw new Error("Secret belum tersedia");
-
-      headers.Authorization = `Bearer ${token}`;
+      const key = env[panel.secret_name];
+      if (!key) return { ok: false, error: "SECRET_MISSING" };
+      headers.Authorization = `Bearer ${key}`;
     }
 
     if (panel.auth_type === "x-api-key") {
       const key = env[panel.secret_name];
-      if (!key) throw new Error("Secret belum tersedia");
-
+      if (!key) return { ok: false, error: "SECRET_MISSING" };
       headers["X-API-Key"] = key;
     }
 
     if (panel.auth_type === "url-key") {
       const key = env[panel.secret_name];
-      if (!key) throw new Error("Secret belum tersedia");
+      if (!key) return { ok: false, error: "SECRET_MISSING" };
 
       const parsed = new URL(url);
       parsed.searchParams.set("api_key", key);
       url = parsed.toString();
     }
 
-    const response = await fetch(url, {
+    const r = await fetch(url, {
       method: "GET",
       headers,
       signal: AbortSignal.timeout(10000)
     });
 
     return {
-      ok: response.ok,
-      status: response.status
+      ok: r.ok,
+      status: r.status
     };
-  } catch {
+  } catch (e) {
     return {
       ok: false,
-      status: 0
+      error: e.name || "FETCH_ERROR"
     };
   }
 }
