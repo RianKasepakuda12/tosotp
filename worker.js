@@ -43,6 +43,82 @@ function isWhatsApp(sender, sms) {
   return /whatsapp|\bwa\b|wabusiness|wa business|whats app/.test(text);
 }
 
+// ==================== TEMPLATE PROVIDER ====================
+const PROVIDER_TEMPLATES = {
+  thirdwave: {
+    label: "ThirdWave SMS",
+    provider: "thirdwave",
+    map: {
+      array_path: "items",
+      sender: "sender_id",
+      number: "number",
+      sms: "sms",
+      range: "range_name",
+      rate: "rate",
+      timestamp: "received_at"
+    }
+  },
+  custom_data_messages: {
+    label: "Custom: data.messages[]",
+    provider: "custom_json",
+    map: {
+      array_path: "data.messages",
+      sender: "from",
+      number: "msisdn",
+      sms: "text",
+      range: "country",
+      rate: "cost",
+      timestamp: "time"
+    }
+  },
+  custom_result_list: {
+    label: "Custom: result.list[]",
+    provider: "custom_json",
+    map: {
+      array_path: "result.list",
+      sender: "app.name",
+      number: "phone.number",
+      sms: "content",
+      range: "operator",
+      rate: "price",
+      timestamp: "created"
+    }
+  },
+  custom_root_array: {
+    label: "Custom: array root []",
+    provider: "custom_json",
+    map: {
+      array_path: "",
+      sender: "sender",
+      number: "phone",
+      sms: "message",
+      range: "",
+      rate: "",
+      timestamp: "created_at"
+    }
+  },
+  custom_json_manual: {
+    label: "Custom: isi mapping manual",
+    provider: "custom_json",
+    map: null
+  }
+};
+
+const DEFAULT_TW_MAP = PROVIDER_TEMPLATES.thirdwave.map;
+
+function parseMap(panel) {
+  if (panel.json_map) {
+    try { return JSON.parse(panel.json_map); } catch {}
+  }
+  if (panel.provider_type === "thirdwave") return DEFAULT_TW_MAP;
+  return null;
+}
+
+function getPath(obj, path) {
+  if (!path) return undefined;
+  return path.split(".").reduce((acc, k) => (acc == null ? undefined : acc[k]), obj);
+}
+
 // ==================== SETTINGS ====================
 async function getSetting(env, key, fallback = "") {
   const r = await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
@@ -113,16 +189,30 @@ async function pollCustomJson(panel, env) {
   const res = await fetch(targetUrl, { headers });
   if (!res.ok) return;
   const json = await res.json();
-  const items = json.items || json.data || json.messages || json.result || (Array.isArray(json) ? json : []);
+
+  const map = parseMap(panel) || {
+    array_path: "items",
+    sender: "sender",
+    number: "number",
+    sms: "sms",
+    range: "range",
+    rate: "rate",
+    timestamp: "timestamp"
+  };
+
+  let items = getPath(json, map.array_path);
+  if (!Array.isArray(items)) {
+    items = json.items || json.data || json.messages || json.result || (Array.isArray(json) ? json : []);
+  }
   if (!Array.isArray(items)) return;
 
   for (const item of items.slice().reverse()) {
-    const sender = item.sender || item.sender_id || item.from || item.service || "SMS";
-    const number = item.number || item.phone || item.msisdn || "-";
-    const sms    = item.sms || item.message || item.text || item.otp || "-";
-    const range  = item.range_name || item.range || item.country || "";
-    const rate   = item.rate || item.price || "";
-    const ts     = item.received_at || item.time || item.timestamp || "";
+    const sender = String(getPath(item, map.sender) ?? "SMS");
+    const number = String(getPath(item, map.number) ?? "-");
+    const sms    = String(getPath(item, map.sms) ?? "-");
+    const range  = String(getPath(item, map.range) ?? "");
+    const rate   = String(getPath(item, map.rate) ?? "");
+    const ts     = String(getPath(item, map.timestamp) ?? "");
 
     if (!isWhatsApp(sender, sms)) continue;
 
@@ -313,21 +403,42 @@ async function callback(q, env) {
     const pid = Number(data.split(":")[1]);
     const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
     if (!p) return showMenu(env, chat, mid);
+
+    const map = parseMap(p);
+    const mapText = map
+      ? `\n🧩 Mapping: <code>${escapeHtml(JSON.stringify(map))}</code>`
+      : `\n🧩 Mapping: <i>belum diset</i>`;
+
     return edit(env, chat, mid,
-      `<b>${escapeHtml(p.name)}</b>\nProvider: ${escapeHtml(p.provider_type)}\nURL: ${escapeHtml(p.url)}\nAPI Key: ${p.api_key ? "✅ ada" : "❌ kosong"}\nStatus: ${p.enabled ? "Aktif" : "Nonaktif"}`,
+      `<b>${escapeHtml(p.name)}</b>\n` +
+      `Provider: ${escapeHtml(p.provider_type)}\n` +
+      `URL: ${escapeHtml(p.url)}\n` +
+      `API Key: ${p.api_key ? "✅ ada" : "❌ kosong"}\n` +
+      `Status: ${p.enabled ? "Aktif" : "Nonaktif"}` +
+      mapText,
       keyboard([
         [[p.enabled ? "Nonaktifkan" : "Aktifkan", `toggle:${pid}`]],
-        [["🔑 Ubah API Key", `editkey:${pid}`]],
+        [["🧩 JSON Mapping", `jsonmap:${pid}`]],
         [["🧪 Test", `test:${pid}`]],
         [["🗑 Hapus", `delete:${pid}`]],
         [["⬅️ Kembali", "p_list"]]
       ]));
   }
 
-  if (data.startsWith("editkey:")) {
+  if (data.startsWith("jsonmap:")) {
     const pid = Number(data.split(":")[1]);
-    await setSession(env, uid, { step: "panel_apikey", panel_id: pid });
-    return edit(env, chat, mid, "Kirim API Key baru:", keyboard([[["❌ Batal", "cancel"]]]));
+    const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
+    if (!p) return showMenu(env, chat, mid);
+
+    const map = parseMap(p) || {};
+    await setSession(env, uid, { step: "jsonmap_input", panel_id: pid });
+
+    return edit(env, chat, mid,
+      `🧩 <b>JSON Mapping — ${escapeHtml(p.name)}</b>\n\n` +
+      `Mapping sekarang:\n<code>${escapeHtml(JSON.stringify(map))}</code>\n\n` +
+      `Kirim JSON mapping baru (satu baris), contoh:\n` +
+      `<code>{"array_path":"items","sender":"sender_id","number":"number","sms":"sms","range":"range_name","rate":"rate","timestamp":"received_at"}</code>`,
+      keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   if (data.startsWith("test:")) {
@@ -357,9 +468,34 @@ async function callback(q, env) {
   if (data.startsWith("prov:")) {
     const s = await getSession(env, uid);
     if (!s || s.step !== "panel_provider") return showMenu(env, chat, mid);
-    const provider = data.slice(5);
-    await setSession(env, uid, { step: "panel_apikey_new", name: s.name, url: s.url, provider_type: provider });
-    return edit(env, chat, mid, "Kirim API Key panel:", keyboard([[["❌ Batal", "cancel"]]]));
+
+    const key = data.slice(5);
+    const tpl = PROVIDER_TEMPLATES[key];
+    if (!tpl) return showMenu(env, chat, mid);
+
+    if (tpl.map) {
+      await setSession(env, uid, {
+        step: "panel_apikey_new",
+        name: s.name,
+        url: s.url,
+        provider_type: tpl.provider,
+        json_map: tpl.map
+      });
+      return edit(env, chat, mid,
+        `Provider: <b>${escapeHtml(tpl.label)}</b>\n🧩 Mapping otomatis terisi.\n\nKirim API Key panel:`,
+        keyboard([[["❌ Batal", "cancel"]]]));
+    }
+
+    await setSession(env, uid, {
+      step: "panel_jsonmap_new",
+      name: s.name,
+      url: s.url,
+      provider_type: "custom_json"
+    });
+    return edit(env, chat, mid,
+      "Kirim <b>JSON Mapping</b> satu baris:\n" +
+      `<code>{"array_path":"items","sender":"sender","number":"number","sms":"sms","range":"range","rate":"rate","timestamp":"timestamp"}</code>`,
+      keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   // ---- Groups ----
@@ -384,19 +520,17 @@ async function callback(q, env) {
     return edit(env, chat, mid, `📊 <b>Statistik</b>\n\nPanel: ${p.n}\nGrup OTP: ${g.n}\nGrup BC: ${b.n}`, keyboard([[["⬅️ Menu", "menu"]]]));
   }
 
-  // ---- Broadcast (Full Support) ----
+  // ---- Broadcast ----
   if (data === "bc_start") {
     await setSession(env, uid, { step: "broadcast" });
     return edit(env, chat, mid,
       "📢 <b>Broadcast</b>\n\n" +
       "Kirim pesan apapun untuk broadcast:\n" +
       "• Teks berformat (bold, italic, link, dll)\n" +
-      "• Foto / Album foto\n" +
-      "• Video / Video Note / GIF\n" +
+      "• Foto / Video / GIF\n" +
       "• Dokumen / File\n" +
-      "• Audio / Voice\n" +
-      "• Stiker / Poll\n\n" +
-      "Semua format akan diteruskan utuh via copyMessage.",
+      "• Audio / Voice / Stiker\n\n" +
+      "Semua format diteruskan utuh via copyMessage.",
       keyboard([[["❌ Batal", "cancel"]]]));
   }
 
@@ -408,27 +542,13 @@ async function callback(q, env) {
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
     let sent = 0, failed = 0;
 
-    if (s.media_group_ids && s.media_group_ids.length > 1) {
-      // Album broadcast via sendMediaGroup
-      const mediaGroup = await buildMediaGroup(env, s.source_chat, s.media_group_ids);
-      for (const g of groups.results) {
-        if (!mediaGroup) { failed++; continue; }
-        const r = await api(env, "sendMediaGroup", {
-          chat_id: g.chat_id,
-          media: mediaGroup
-        });
-        if (r.ok) sent++; else failed++;
-      }
-    } else {
-      // Single message — copyMessage utuh (foto/video/file/teks/format)
-      for (const g of groups.results) {
-        const r = await api(env, "copyMessage", {
-          chat_id: g.chat_id,
-          from_chat_id: s.source_chat,
-          message_id: s.source_message_id
-        });
-        if (r.ok) sent++; else failed++;
-      }
+    for (const g of groups.results) {
+      const r = await api(env, "copyMessage", {
+        chat_id: g.chat_id,
+        from_chat_id: s.source_chat,
+        message_id: s.source_message_id
+      });
+      if (r.ok) sent++; else failed++;
     }
 
     await clearSession(env, uid);
@@ -441,18 +561,6 @@ async function callback(q, env) {
     await clearSession(env, uid);
     return showMenu(env, chat, mid);
   }
-}
-
-// ==================== BUILD MEDIA GROUP (Album) ====================
-async function buildMediaGroup(env, fromChat, messageIds) {
-  const media = [];
-  for (const mid of messageIds) {
-    // copyMessage tidak bisa ditarik isi file_id-nya langsung, tapi kita bisa pakai update asli.
-    // Simpel: kita cuma dukung via referensi — jadi perlu data items tersimpan.
-    // Karena kita simpan media_group_items di session, kita akan pakai itu.
-    // Fungsi ini diisi dari session.media_group_items.
-  }
-  return media;
 }
 
 // ==================== MESSAGE HANDLER ====================
@@ -502,27 +610,72 @@ async function message(m, env) {
     const raw = (m.text || "").trim();
     if (!isSafeUrl(raw)) return say(env, chat, "URL tidak valid. Harus HTTPS & bukan IP privat.");
     await setSession(env, uid, { step: "panel_provider", name: s.name, url: raw });
-    return say(env, chat, "Pilih provider:", keyboard([
-      [["ThirdWave SMS", "prov:thirdwave"]],
-      [["Custom JSON (Generic)", "prov:custom_json"]],
+    return say(env, chat, "Pilih <b>Provider</b>:", keyboard([
+      [["🟢 ThirdWave SMS (auto)", "prov:thirdwave"]],
+      [["🧩 Custom: data.messages[]", "prov:custom_data_messages"]],
+      [["🧩 Custom: result.list[]", "prov:custom_result_list"]],
+      [["🧩 Custom: array root []", "prov:custom_root_array"]],
+      [["✏️ Custom: isi manual", "prov:custom_json_manual"]],
       [["❌ Batal", "cancel"]]
     ]));
   }
-  if (s.step === "panel_apikey") {
-    const key = (m.text || "").trim();
-    if (!key) return say(env, chat, "API Key tidak boleh kosong.");
-    await env.DB.prepare("UPDATE panels SET api_key=? WHERE id=?").bind(key, s.panel_id).run();
-    await clearSession(env, uid);
-    return say(env, chat, "✅ API Key disimpan.", mainMenu());
+  if (s.step === "panel_jsonmap_new") {
+    const raw = (m.text || "").trim();
+    let obj;
+    try { obj = JSON.parse(raw); }
+    catch { return say(env, chat, "JSON tidak valid. Coba lagi."); }
+
+    const required = ["array_path", "sender", "number", "sms"];
+    for (const k of required) {
+      if (obj[k] === undefined) return say(env, chat, `Field "${k}" wajib ada.`);
+    }
+
+    await setSession(env, uid, {
+      step: "panel_apikey_new",
+      name: s.name,
+      url: s.url,
+      provider_type: "custom_json",
+      json_map: obj
+    });
+    return say(env, chat, "✅ Mapping tersimpan. Sekarang kirim API Key panel:");
   }
   if (s.step === "panel_apikey_new") {
     const key = (m.text || "").trim();
     if (!key) return say(env, chat, "API Key tidak boleh kosong.");
+
     await env.DB.prepare(
-      "INSERT INTO panels(name,url,auth_type,api_key,provider_type,enabled) VALUES(?,?,?,?,?,1)"
-    ).bind(s.name, s.url, "query", key, s.provider_type).run();
+      "INSERT INTO panels(name,url,auth_type,api_key,provider_type,json_map,enabled) VALUES(?,?,?,?,?,?,1)"
+    ).bind(
+      s.name,
+      s.url,
+      "query",
+      key,
+      s.provider_type,
+      s.json_map ? JSON.stringify(s.json_map) : null
+    ).run();
+
     await clearSession(env, uid);
-    return say(env, chat, "✅ Panel ditambahkan.", mainMenu());
+    return say(env, chat,
+      `✅ Panel <b>${escapeHtml(s.name)}</b> ditambahkan.\n` +
+      `Provider: ${escapeHtml(s.provider_type)}\n` +
+      `Mapping: ${s.json_map ? "✅ tersimpan" : "default"}`,
+      mainMenu());
+  }
+  if (s.step === "jsonmap_input") {
+    const raw = (m.text || "").trim();
+    let obj;
+    try { obj = JSON.parse(raw); }
+    catch { return say(env, chat, "JSON tidak valid. Coba lagi."); }
+
+    const required = ["array_path", "sender", "number", "sms"];
+    for (const k of required) {
+      if (obj[k] === undefined) return say(env, chat, `Field "${k}" wajib ada.`);
+    }
+
+    await env.DB.prepare("UPDATE panels SET json_map=? WHERE id=?")
+      .bind(JSON.stringify(obj), s.panel_id).run();
+    await clearSession(env, uid);
+    return say(env, chat, "✅ JSON Mapping diperbarui.", mainMenu());
   }
 
   // ---- GROUP ----
@@ -536,7 +689,7 @@ async function message(m, env) {
     } catch { return say(env, chat, "Grup gagal disimpan / sudah ada."); }
   }
 
-  // ---- BROADCAST (Full) ----
+  // ---- BROADCAST ----
   if (s.step === "broadcast") {
     const previewText = m.text
       || m.caption
@@ -568,37 +721,4 @@ async function message(m, env) {
 }
 
 // ==================== TEST PANEL ====================
-const BLOCKED_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "metadata.google.internal"];
-const isSafeUrl = rawUrl => {
-  let u; try { u = new URL(rawUrl); } catch { return false; }
-  if (u.protocol !== "https:") return false;
-  const host = u.hostname.toLowerCase();
-  if (BLOCKED_HOSTS.includes(host)) return false;
-  if (/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
-  return true;
-};
-
-async function testPanel(panel, env) {
-  let targetUrl = panel.url;
-  const headers = {};
-  if (panel.auth_type === "query" && panel.api_key) {
-    const u = new URL(panel.url);
-    u.searchParams.set("api_key", panel.api_key);
-    targetUrl = u.toString();
-  } else if (panel.auth_type === "bearer" && panel.api_key) {
-    headers.Authorization = `Bearer ${panel.api_key}`;
-  } else if (panel.auth_type === "key" && panel.api_key) {
-    headers["X-API-Key"] = panel.api_key;
-  }
-  try {
-    const res = await fetch(targetUrl, { headers, redirect: "follow", signal: AbortSignal.timeout(15000) });
-    if (res.ok) return { status: "ONLINE", code: res.status, info: `OK (${res.status})` };
-    return { status: "ERROR", code: res.status, info: `HTTP ${res.status}` };
-  } catch (e) {
-    return { status: "ERROR", code: "-", info: String(e).slice(0, 100) };
-  }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
+const BLOCKED_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "169.254.
