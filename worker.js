@@ -721,4 +721,63 @@ async function message(m, env) {
 }
 
 // ==================== TEST PANEL ====================
-const BLOCKED_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "169.254.
+const BLOCKED_HOSTS = [
+  "localhost",
+  "127.0.0.1",
+  "0.0.0.0",
+  "169.254.169.254",
+  "metadata.google.internal"
+];
+
+const isSafeUrl = rawUrl => {
+  let u;
+  try { u = new URL(rawUrl); } catch { return false; }
+  if (u.protocol !== "https:") return false;
+  const host = u.hostname.toLowerCase();
+  if (BLOCKED_HOSTS.includes(host)) return false;
+  if (/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
+  return true;
+};
+
+async function testPanel(panel, env) {
+  let targetUrl = panel.url;
+  const headers = {};
+
+  if (panel.auth_type === "query" && panel.api_key) {
+    const u = new URL(panel.url);
+    u.searchParams.set("api_key", panel.api_key);
+    targetUrl = u.toString();
+  } else if (panel.auth_type === "bearer" && panel.api_key) {
+    headers.Authorization = `Bearer ${panel.api_key}`;
+  } else if (panel.auth_type === "key" && panel.api_key) {
+    headers["X-API-Key"] = panel.api_key;
+  }
+
+  try {
+    const res = await fetch(targetUrl, {
+      headers,
+      redirect: "follow",
+      signal: AbortSignal.timeout(15000)
+    });
+    if (res.ok) {
+      return { status: "ONLINE", code: res.status, info: `OK (${res.status})` };
+    }
+    return { status: "ERROR", code: res.status, info: `HTTP ${res.status}` };
+  } catch (e) {
+    return {
+      status: "ERROR",
+      code: "-",
+      info: String(e).slice(0, 100)
+    };
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[c]);
+}
