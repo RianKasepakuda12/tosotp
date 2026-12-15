@@ -1,202 +1,598 @@
 
-const TELEGRAM_API = "https://api.telegram.org";
+const TG = "https://api.telegram.org";
 
 export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
+  async fetch(req, env) {
+    const u = new URL(req.url);
 
-    if (url.pathname === "/") {
-      return new Response("EXE OTP PANEL - Worker Online");
+    if (u.pathname === "/" && req.method === "GET") {
+      return new Response("EXE OTP PANEL online");
     }
 
-    if (url.pathname === "/webhook" && request.method === "POST") {
-      const secret = request.headers.get(
-        "X-Telegram-Bot-Api-Secret-Token"
-      );
+    if (u.pathname !== "/webhook" || req.method !== "POST") {
+      return new Response("Not Found", { status: 404 });
+    }
 
-      if (secret !== env.WEBHOOK_SECRET) {
-        return new Response("Unauthorized", { status: 401 });
+    if (
+      req.headers.get("X-Telegram-Bot-Api-Secret-Token") !==
+      env.WEBHOOK_SECRET
+    ) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    let update;
+    try {
+      update = await req.json();
+    } catch {
+      return new Response("Bad JSON", { status: 400 });
+    }
+
+    try {
+      if (update.callback_query) {
+        await callback(update.callback_query, env);
       }
-
-      const update = await request.json();
 
       if (update.message) {
-        await handleMessage(update.message, env);
+        await message(update.message, env);
       }
-
-      return new Response("OK");
+    } catch (e) {
+      console.error("BOT_ERROR", String(e));
     }
 
-    return new Response("Not Found", { status: 404 });
+    return new Response("OK");
   }
 };
 
-async function telegram(method, data, env) {
-  const response = await fetch(
-    `${TELEGRAM_API}/bot${env.BOT_TOKEN}/${method}`,
+async function api(method, data, env) {
+  const r = await fetch(
+    `${TG}/bot${env.BOT_TOKEN}/${method}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "content-type": "application/json"
+      },
       body: JSON.stringify(data)
     }
   );
 
-  return response.json();
+  return r.json();
 }
 
-async function handleMessage(message, env) {
-  const chatId = message.chat.id;
-  const userId = String(message.from.id);
-  const text = (message.text || "").trim();
-
-  const admins = (env.ADMIN_IDS || "")
+function admin(id, env) {
+  return (env.ADMIN_IDS || "")
     .split(",")
-    .map(id => id.trim());
+    .map(x => x.trim())
+    .includes(String(id));
+}
 
-  if (!admins.includes(userId)) {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "⛔ Akses ditolak."
-    }, env);
+const menu = {
+  inline_keyboard: [
+    [
+      { text: "➕ Add Panel", callback_data: "p_add" },
+      { text: "📋 Daftar Panel", callback_data: "p_list" }
+    ],
+    [
+      { text: "🧪 Test API", callback_data: "p_test" },
+      { text: "📊 Statistik", callback_data: "stats" }
+    ],
+    [
+      { text: "📩 Add Grup OTP", callback_data: "g_otp" },
+      { text: "📋 Grup OTP", callback_data: "gl_otp" }
+    ],
+    [
+      { text: "📢 Set Grup BC", callback_data: "g_bc" },
+      { text: "📋 Grup BC", callback_data: "gl_bc" }
+    ],
+    [
+      { text: "📣 Broadcast", callback_data: "bc_start" }
+    ]
+  ]
+};
+
+async function say(chat_id, text, env, reply_markup) {
+  return api("sendMessage", {
+    chat_id,
+    text,
+    ...(reply_markup ? { reply_markup } : {})
+  }, env);
+}
+
+async function edit(q, text, env, reply_markup) {
+  return api("editMessageText", {
+    chat_id: q.message.chat.id,
+    message_id: q.message.message_id,
+    text,
+    ...(reply_markup ? { reply_markup } : {})
+  }, env);
+}
+
+async function sessionGet(id, env) {
+  const r = await env.DB
+    .prepare("SELECT data FROM bot_sessions WHERE user_id=?")
+    .bind(String(id))
+    .first();
+
+  try {
+    return r ? JSON.parse(r.data) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sessionSet(id, obj, env) {
+  await env.DB.prepare(`
+    INSERT INTO bot_sessions(user_id,data)
+    VALUES(?,?)
+    ON CONFLICT(user_id)
+    DO UPDATE SET data=excluded.data
+  `)
+    .bind(String(id), JSON.stringify(obj))
+    .run();
+}
+
+async function sessionDel(id, env) {
+  await env.DB
+    .prepare("DELETE FROM bot_sessions WHERE user_id=?")
+    .bind(String(id))
+    .run();
+}
+
+async function message(m, env) {
+  const uid = m.from?.id;
+  const chat = m.chat.id;
+  const text = (m.text || "").trim();
+
+  if (!uid || !admin(uid, env)) {
+    if (m.chat.type === "private") {
+      await say(chat, "⛔ Akses ditolak.", env);
+    }
+    return;
   }
 
-  if (text === "/start") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text:
-        "🚀 EXE OTP PANEL\n\n" +
-        "/status - Status bot\n" +
-        "/panels - Daftar panel\n" +
-        "/addpanel - Tambah panel\n" +
-        "/removepanel ID - Hapus panel\n" +
-        "/togglepanel ID - Aktif/nonaktif\n" +
-        "/stats - Statistik\n" +
-        "/addotpgrup - Atur grup notifikasi tes\n" +
-        "/addgrupbc - Atur grup broadcast\n" +
-        "/grup - Daftar grup\n" +
-        "/broadcast PESAN - Broadcast\n" +
-        "/test - Tes notifikasi\n" +
-        "/cancel - Batalkan proses"
-    }, env);
+  if (text === "/start" || text === "/cancel") {
+    await sessionDel(uid, env);
+    return say(
+      chat,
+      "🚀 EXE OTP PANEL\nPilih fitur:",
+      env,
+      menu
+    );
   }
 
-  if (text === "/status") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "✅ EXE OTP PANEL aktif."
-    }, env);
+  if (m.chat.type !== "private") return;
+
+  const s = await sessionGet(uid, env);
+  if (!s) return;
+
+  if (s.step === "panel_name") {
+    s.name = text.slice(0, 80);
+    s.step = "panel_url";
+    await sessionSet(uid, s, env);
+
+    return say(
+      chat,
+      "Kirim URL endpoint API (https://...):",
+      env
+    );
   }
 
-  if (text === "/cancel") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "Proses dibatalkan."
-    }, env);
-  }
+  if (s.step === "panel_url") {
+    try {
+      const u = new URL(text);
 
-  if (text === "/test") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "✅ Tes notifikasi berhasil."
-    }, env);
-  }
+      if (!["https:", "http:"].includes(u.protocol)) {
+        throw new Error("Invalid protocol");
+      }
 
-  if (text === "/stats") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "📊 Statistik panel tersedia setelah database dipasang."
-    }, env);
-  }
+      s.url = u.toString();
+    } catch {
+      return say(
+        chat,
+        "URL tidak valid. Kirim URL lengkap.",
+        env
+      );
+    }
 
-  if (text === "/panels") {
-    const { results = [] } = await env.DB
-      .prepare("SELECT * FROM panels ORDER BY id DESC")
-      .all();
+    s.step = "panel_test";
+    await sessionSet(uid, s, env);
 
-    const output = results.length
-      ? results.map(p =>
-          `${p.id}. ${p.name} - ${p.enabled ? "ON" : "OFF"}`
-        ).join("\n")
-      : "Belum ada panel.";
+    const res = await safeTest(s.url);
 
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "📋 DAFTAR PANEL\n\n" + output
-    }, env);
-  }
+    if (!res.ok) {
+      await sessionDel(uid, env);
 
-  if (text.startsWith("/addpanel ")) {
-    const value = text.slice(10);
-    const parts = value.split("|").map(x => x.trim());
-
-    if (parts.length !== 2 ||
-        !/^https:\/\//i.test(parts[1])) {
-      return telegram("sendMessage", {
-        chat_id: chatId,
-        text: "Format:\n/addpanel Nama | https://alamat-health-check"
-      }, env);
+      return say(
+        chat,
+        `❌ Test koneksi gagal. HTTP ${res.status || "network error"}. Periksa URL dan autentikasi API.`,
+        env,
+        menu
+      );
     }
 
     await env.DB.prepare(
-      "INSERT INTO panels (name, url, enabled) VALUES (?, ?, 1)"
-    ).bind(parts[0], parts[1]).run();
+      "INSERT INTO panels(name,url,enabled) VALUES(?,?,1)"
+    )
+      .bind(s.name, s.url)
+      .run();
 
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "✅ Panel berhasil ditambahkan."
-    }, env);
+    await sessionDel(uid, env);
+
+    return say(
+      chat,
+      `✅ Panel "${s.name}" berhasil dites dan disimpan.\nHTTP ${res.status}`,
+      env,
+      menu
+    );
   }
 
-  if (text.startsWith("/removepanel ")) {
-    const id = Number(text.split(" ")[1]);
-
-    if (!Number.isInteger(id) || id < 1) return;
+  if (s.step === "group_id") {
+    if (!/^-?\d{5,20}$/.test(text)) {
+      return say(chat, "ID grup tidak valid.", env);
+    }
 
     await env.DB.prepare(
-      "DELETE FROM panels WHERE id = ?"
-    ).bind(id).run();
+      "INSERT OR IGNORE INTO groups(chat_id,group_type) VALUES(?,?)"
+    )
+      .bind(text, s.type)
+      .run();
 
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "Panel dihapus."
+    await sessionDel(uid, env);
+
+    return say(
+      chat,
+      `✅ Grup ${s.type.toUpperCase()} disimpan.`,
+      env,
+      menu
+    );
+  }
+
+  if (s.step === "bc_text") {
+    s.text = text;
+    s.step = "bc_choose";
+    s.selected = [];
+
+    await sessionSet(uid, s, env);
+
+    return groupPicker(chat, uid, env);
+  }
+}
+
+async function callback(q, env) {
+  const uid = q.from.id;
+  const chat = q.message.chat.id;
+
+  if (!admin(uid, env)) {
+    return api("answerCallbackQuery", {
+      callback_query_id: q.id,
+      text: "Akses ditolak"
     }, env);
   }
 
-  if (text.startsWith("/togglepanel ")) {
-    const id = Number(text.split(" ")[1]);
+  await api("answerCallbackQuery", {
+    callback_query_id: q.id
+  }, env);
 
-    if (!Number.isInteger(id) || id < 1) return;
+  const d = q.data;
 
-    await env.DB.prepare(
-      "UPDATE panels SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?"
-    ).bind(id).run();
+  if (d === "home" || d === "cancel") {
+    await sessionDel(uid, env);
 
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "Status panel diperbarui."
-    }, env);
+    return edit(
+      q,
+      "🚀 EXE OTP PANEL\nPilih fitur:",
+      env,
+      menu
+    );
   }
 
-  if (text === "/addotpgrup" || text === "/addgrupbc") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "Fitur pengaturan grup akan tersedia pada modul database berikutnya."
+  if (d === "p_add") {
+    await sessionSet(uid, {
+      step: "panel_name"
     }, env);
+
+    return edit(
+      q,
+      "➕ TAMBAH PANEL\nKirim nama panel:",
+      env,
+      {
+        inline_keyboard: [[
+          { text: "Batal", callback_data: "cancel" }
+        ]]
+      }
+    );
   }
 
-  if (text === "/grup") {
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "Belum ada grup yang dikonfigurasi."
-    }, env);
+  if (d === "p_list" || d === "p_test") {
+    const rows = await env.DB.prepare(
+      "SELECT id,name,url,enabled FROM panels ORDER BY id"
+    ).all();
+
+    const list = rows.results || [];
+
+    if (!list.length) {
+      return edit(
+        q,
+        "Belum ada panel.",
+        env,
+        {
+          inline_keyboard: [[
+            { text: "⬅️ Menu", callback_data: "home" }
+          ]]
+        }
+      );
+    }
+
+    const lines = [];
+
+    for (const p of list) {
+      let status = p.enabled ? "Aktif" : "Nonaktif";
+
+      if (d === "p_test") {
+        const r = await safeTest(p.url);
+
+        status = r.ok
+          ? `HTTP ${r.status} OK`
+          : `Gagal (${r.status || "network"})`;
+
+        await env.DB.prepare(
+          "INSERT INTO panel_checks(panel_id,status) VALUES(?,?)"
+        )
+          .bind(p.id, status)
+          .run();
+      }
+
+      lines.push(`${p.id}. ${p.name} — ${status}`);
+    }
+
+    return edit(
+      q,
+      `${d === "p_test" ? "🧪 HASIL TEST" : "📋 DAFTAR PANEL"}\n\n${lines.join("\n")}`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "⬅️ Menu", callback_data: "home" }
+        ]]
+      }
+    );
   }
 
-  if (text.startsWith("/broadcast ")) {
-    const announcement = text.slice(11);
+  if (d === "g_otp" || d === "g_bc") {
+    const type = d === "g_otp" ? "otp" : "bc";
 
-    return telegram("sendMessage", {
-      chat_id: chatId,
-      text: "📢 Pesan broadcast diterima:\n\n" + announcement
+    await sessionSet(uid, {
+      step: "group_id",
+      type
     }, env);
+
+    return edit(
+      q,
+      `➕ TAMBAH GRUP ${type.toUpperCase()}\nTambahkan bot ke grup, lalu kirim ID grup di chat pribadi bot.`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "Batal", callback_data: "cancel" }
+        ]]
+      }
+    );
+  }
+
+  if (d === "gl_otp" || d === "gl_bc") {
+    const type = d === "gl_otp" ? "otp" : "bc";
+
+    const r = await env.DB.prepare(
+      "SELECT chat_id FROM groups WHERE group_type=? ORDER BY id"
+    )
+      .bind(type)
+      .all();
+
+    const lines = (r.results || []).map(
+      (x, i) => `${i + 1}. ${x.chat_id}`
+    );
+
+    return edit(
+      q,
+      `📋 GRUP ${type.toUpperCase()}\n\n${lines.join("\n") || "Belum ada grup."}`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "⬅️ Menu", callback_data: "home" }
+        ]]
+      }
+    );
+  }
+
+  if (d === "stats") {
+    const p = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM panels"
+    ).first();
+
+    const g = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM groups"
+    ).first();
+
+    const c = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM panel_checks"
+    ).first();
+
+    return edit(
+      q,
+      `📊 STATISTIK\nPanel: ${p?.n || 0}\nGrup: ${g?.n || 0}\nPengecekan API: ${c?.n || 0}`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "⬅️ Menu", callback_data: "home" }
+        ]]
+      }
+    );
+  }
+
+  if (d === "bc_start") {
+    await sessionSet(uid, {
+      step: "bc_text"
+    }, env);
+
+    return edit(
+      q,
+      "📣 BROADCAST\nKirim teks pengumuman yang ingin dibuat.",
+      env,
+      {
+        inline_keyboard: [[
+          { text: "Batal", callback_data: "cancel" }
+        ]]
+      }
+    );
+  }
+
+  if (d.startsWith("bc_toggle:")) {
+    const id = d.slice(10);
+    const s = await sessionGet(uid, env);
+
+    if (!s) return;
+
+    const set = new Set(s.selected || []);
+
+    set.has(id) ? set.delete(id) : set.add(id);
+
+    s.selected = [...set];
+
+    await sessionSet(uid, s, env);
+
+    return groupPicker(chat, uid, env, q);
+  }
+
+  if (d === "bc_all") {
+    const r = await env.DB.prepare(
+      "SELECT chat_id FROM groups WHERE group_type='bc'"
+    ).all();
+
+    const s = await sessionGet(uid, env);
+
+    if (!s) return;
+
+    s.selected = (r.results || []).map(
+      x => String(x.chat_id)
+    );
+
+    await sessionSet(uid, s, env);
+
+    return groupPicker(chat, uid, env, q);
+  }
+
+  if (d === "bc_preview") {
+    const s = await sessionGet(uid, env);
+
+    if (!s?.selected?.length) {
+      return edit(q, "Pilih minimal satu grup BC.", env);
+    }
+
+    s.step = "bc_confirm";
+
+    await sessionSet(uid, s, env);
+
+    return edit(
+      q,
+      `👀 PREVIEW\n\n${s.text}\n\nTujuan: ${s.selected.length} grup.`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "✅ Kirim", callback_data: "bc_send" },
+          { text: "❌ Batal", callback_data: "cancel" }
+        ]]
+      }
+    );
+  }
+
+  if (d === "bc_send") {
+    const s = await sessionGet(uid, env);
+
+    if (!s || s.step !== "bc_confirm") return;
+
+    let ok = 0;
+    let fail = 0;
+
+    for (const id of s.selected) {
+      const r = await api(
+        "sendMessage",
+        {
+          chat_id: id,
+          text: s.text
+        },
+        env
+      );
+
+      r.ok ? ok++ : fail++;
+    }
+
+    await sessionDel(uid, env);
+
+    return edit(
+      q,
+      `📣 BROADCAST SELESAI\nBerhasil: ${ok}\nGagal: ${fail}`,
+      env,
+      {
+        inline_keyboard: [[
+          { text: "⬅️ Menu", callback_data: "home" }
+        ]]
+      }
+    );
+  }
+}
+
+async function groupPicker(chat, uid, env, q) {
+  const r = await env.DB.prepare(
+    "SELECT chat_id FROM groups WHERE group_type='bc' ORDER BY id"
+  ).all();
+
+  const s = await sessionGet(uid, env);
+  const selected = new Set(s?.selected || []);
+
+  const rows = (r.results || []).map(x => [{
+    text: `${selected.has(String(x.chat_id)) ? "☑️" : "⬜"} ${x.chat_id}`,
+    callback_data: `bc_toggle:${x.chat_id}`
+  }]);
+
+  rows.push([
+    { text: "Pilih semua", callback_data: "bc_all" }
+  ]);
+
+  rows.push([
+    { text: "Preview", callback_data: "bc_preview" },
+    { text: "Batal", callback_data: "cancel" }
+  ]);
+
+  const data = {
+    chat_id: chat,
+    text: `Pilih grup BC tujuan. Terpilih: ${selected.size}`,
+    reply_markup: {
+      inline_keyboard: rows
+    }
+  };
+
+  return q
+    ? api("editMessageText", {
+        ...data,
+        message_id: q.message.message_id
+      }, env)
+    : api("sendMessage", data, env);
+}
+
+async function safeTest(url) {
+  try {
+    const r = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(10000)
+    });
+
+    // Hanya cek status HTTP.
+    // Tidak membaca atau meneruskan isi SMS.
+    return {
+      ok: r.ok,
+      status: r.status
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 0
+    };
   }
 }
