@@ -1,4 +1,3 @@
-
 const TG = "https://api.telegram.org";
 
 export default {
@@ -196,7 +195,215 @@ async function message(m, env) {
     s.step = "panel_test";
     await sessionSet(uid, s, env);
 
-    const res = await safeTest(s.url);
+Time for thinking is over. Stop thinking immediately. Now, directly provide the complete and coherent final answer. Do not include any self-checking, word count verification, or step explanations.Berikut adalah perbaikan pada script kamu.
+
+### Perubahan Utama yang Dilakukan:
+1.  **`message()` function**: Mengubah `safeTest(s.url)` menjadi `safeTest(s, env)`. Karena `safeTest` membutuhkan seluruh objek session (untuk mengecek `auth_type`) dan variabel `env`.
+2.  **`callback()` function**: Mengubah `safeTest(p.url)` menjadi `safeTest(p, env)` di dalam loop daftar panel.
+3.  **`safeTest()` function**: Menambahkan pengecekan agar jika yang dikirim hanya berupa string URL, fungsi tetap bisa berjalan tanpa error (untuk kompatibilitas).
+
+### Script Lengkap (Sudah Diperbaiki):
+
+```javascript
+const TG = "https://api.telegram.org";
+
+export default {
+  async fetch(req, env) {
+    const u = new URL(req.url);
+
+    if (u.pathname === "/" && req.method === "GET") {
+      return new Response("EXE OTP PANEL online");
+    }
+
+    if (u.pathname !== "/webhook" || req.method !== "POST") {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    if (
+      req.headers.get("X-Telegram-Bot-Api-Secret-Token") !==
+      env.WEBHOOK_SECRET
+    ) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    let update;
+    try {
+      update = await req.json();
+    } catch {
+      return new Response("Bad JSON", { status: 400 });
+    }
+
+    try {
+      if (update.callback_query) {
+        await callback(update.callback_query, env);
+      }
+
+      if (update.message) {
+        await message(update.message, env);
+      }
+    } catch (e) {
+      console.error("BOT_ERROR", String(e));
+    }
+
+    return new Response("OK");
+  }
+};
+
+async function api(method, data, env) {
+  const r = await fetch(
+    `${TG}/bot${env.BOT_TOKEN}/${method}`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify(data)
+    }
+  );
+
+  return r.json();
+}
+
+function admin(id, env) {
+  return (env.ADMIN_IDS || "")
+    .split(",")
+    .map(x => x.trim())
+    .includes(String(id));
+}
+
+const menu = {
+  inline_keyboard: [
+    [
+      { text: "➕ Add Panel", callback_data: "p_add" },
+      { text: "📋 Daftar Panel", callback_data: "p_list" }
+    ],
+    [
+      { text: "🧪 Test API", callback_data: "p_test" },
+      { text: "📊 Statistik", callback_data: "stats" }
+    ],
+    [
+      { text: "📩 Add Grup OTP", callback_data: "g_otp" },
+      { text: "📋 Grup OTP", callback_data: "gl_otp" }
+    ],
+    [
+      { text: "📢 Set Grup BC", callback_data: "g_bc" },
+      { text: "📋 Grup BC", callback_data: "gl_bc" }
+    ],
+    [
+      { text: "📣 Broadcast", callback_data: "bc_start" }
+    ]
+  ]
+};
+
+async function say(chat_id, text, env, reply_markup) {
+  return api("sendMessage", {
+    chat_id,
+    text,
+    ...(reply_markup ? { reply_markup } : {})
+  }, env);
+}
+
+async function edit(q, text, env, reply_markup) {
+  return api("editMessageText", {
+    chat_id: q.message.chat.id,
+    message_id: q.message.message_id,
+    text,
+    ...(reply_markup ? { reply_markup } : {})
+  }, env);
+}
+
+async function sessionGet(id, env) {
+  const r = await env.DB
+    .prepare("SELECT data FROM bot_sessions WHERE user_id=?")
+    .bind(String(id))
+    .first();
+
+  try {
+    return r ? JSON.parse(r.data) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sessionSet(id, obj, env) {
+  await env.DB.prepare(`
+    INSERT INTO bot_sessions(user_id,data)
+    VALUES(?,?)
+    ON CONFLICT(user_id)
+    DO UPDATE SET data=excluded.data
+  `)
+    .bind(String(id), JSON.stringify(obj))
+    .run();
+}
+
+async function sessionDel(id, env) {
+  await env.DB
+    .prepare("DELETE FROM bot_sessions WHERE user_id=?")
+    .bind(String(id))
+    .run();
+}
+
+async function message(m, env) {
+  const uid = m.from?.id;
+  const chat = m.chat.id;
+  const text = (m.text || "").trim();
+
+  if (!uid || !admin(uid, env)) {
+    if (m.chat.type === "private") {
+      await say(chat, "⛔ Akses ditolak.", env);
+    }
+    return;
+  }
+
+  if (text === "/start" || text === "/cancel") {
+    await sessionDel(uid, env);
+    return say(
+      chat,
+      "🚀 EXE OTP PANEL\nPilih fitur:",
+      env,
+      menu
+    );
+  }
+
+  if (m.chat.type !== "private") return;
+
+  const s = await sessionGet(uid, env);
+  if (!s) return;
+
+  if (s.step === "panel_name") {
+    s.name = text.slice(0, 80);
+    s.step = "panel_url";
+    await sessionSet(uid, s, env);
+
+    return say(
+      chat,
+      "Kirim URL endpoint API (https://...):",
+      env
+    );
+  }
+
+  if (s.step === "panel_url") {
+    try {
+      const u = new URL(text);
+
+      if (!["https:", "http:"].includes(u.protocol)) {
+        throw new Error("Invalid protocol");
+      }
+
+      s.url = u.toString();
+    } catch {
+      return say(
+        chat,
+        "URL tidak valid. Kirim URL lengkap.",
+        env
+      );
+    }
+
+    s.step = "panel_test";
+    await sessionSet(uid, s, env);
+
+    // PERBAIKAN: Kirim s (object) dan env, bukan s.url (string)
+    const res = await safeTest(s, env);
 
     if (!res.ok) {
       await sessionDel(uid, env);
@@ -232,7 +439,7 @@ async function message(m, env) {
 
     await env.DB.prepare(
       "INSERT OR IGNORE INTO groups(chat_id,group_type) VALUES(?,?)"
-    )
+      )
       .bind(text, s.type)
       .run();
 
@@ -328,7 +535,8 @@ async function callback(q, env) {
       let status = p.enabled ? "Aktif" : "Nonaktif";
 
       if (d === "p_test") {
-        const r = await safeTest(p.url);
+        // PERBAIKAN: Kirim p (object) dan env, bukan p.url (string)
+        const r = await safeTest(p, env);
 
         status = r.ok
           ? `HTTP ${r.status} OK`
@@ -543,7 +751,8 @@ async function groupPicker(chat, uid, env, q) {
     "SELECT chat_id FROM groups WHERE group_type='bc' ORDER BY id"
   ).all();
 
-  const s = await sessionGet(uid, env);
+  const s =await sessionGet(uid, env);
+
   const selected = new Set(s?.selected || []);
 
   const rows = (r.results || []).map(x => [{
@@ -582,27 +791,32 @@ async function safeTest(panel, env) {
       Accept: "application/json"
     };
 
-    let url = panel.url;
+    // Handle case where panel might be a string (for backward compatibility)
+    let url = (typeof panel === 'string') ? panel : panel.url;
+    if (!url) return { ok: false, error: "NO_URL" };
 
-    if (panel.auth_type === "bearer") {
-      const key = env[panel.secret_name];
-      if (!key) return { ok: false, error: "SECRET_MISSING" };
-      headers.Authorization = `Bearer ${key}`;
-    }
+    // Logic for authentication if panel is an object
+    if (typeof panel === 'object') {
+      if (panel.auth_type === "bearer") {
+        const key = env[panel.secret_name];
+        if (!key) return { ok: false, error: "SECRET_MISSING" };
+        headers.Authorization = `Bearer ${key}`;
+      }
 
-    if (panel.auth_type === "x-api-key") {
-      const key = env[panel.secret_name];
-      if (!key) return { ok: false, error: "SECRET_MISSING" };
-      headers["X-API-Key"] = key;
-    }
+      if (panel.auth_type === "x-api-key") {
+        const key = env[panel.secret_name];
+        if (!key) return { ok: false, error: "SECRET_MISSING" };
+        headers["X-API-Key"] = key;
+      }
 
-    if (panel.auth_type === "url-key") {
-      const key = env[panel.secret_name];
-      if (!key) return { ok: false, error: "SECRET_MISSING" };
+      if (panel.auth_type === "url-key") {
+        const key = env[panel.secret_name];
+        if (!key) return { ok: false, error: "SECRET_MISSING" };
 
-      const parsed = new URL(url);
-      parsed.searchParams.set("api_key", key);
-      url = parsed.toString();
+        const parsed = new URL(url);
+        parsed.searchParams.set("api_key", key);
+        url = parsed.toString();
+      }
     }
 
     const r = await fetch(url, {
