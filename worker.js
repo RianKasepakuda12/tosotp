@@ -388,17 +388,28 @@ async function callback(q, env) {
     return edit(env, chat, mid, "Kirim nama panel:", keyboard([[["❌ Batal", "cancel"]]]));
   }
 
-  if (data === "p_list" || data === "p_test") {
-    const rows = await env.DB.prepare("SELECT id,name,enabled,provider_type FROM panels ORDER BY id DESC").all();
-    if (!rows.results.length) return edit(env, chat, mid, "Belum ada panel.", keyboard([[["⬅️ Menu", "menu"]]]));
-    const buttons = rows.results.map(p => [
-      `${p.enabled ? "🟢" : "🔴"} ${p.name} [${p.provider_type}]`,
-      data === "p_test" ? `test:${p.id}` : `detail:${p.id}`
-    ]);
-    buttons.push([["⬅️ Menu", "menu"]]);
-    return edit(env, chat, mid, data === "p_test" ? "Pilih panel untuk tes:" : "Daftar panel:", keyboard(buttons));
-  }
+    if (data === "p_list" || data === "p_test") {
+    const rows = await env.DB.prepare(
+      "SELECT id,name,enabled,provider_type FROM panels ORDER BY id DESC"
+    ).all();
 
+    if (!rows.results.length) {
+      return edit(env, chat, mid, "Belum ada panel.",
+        keyboard([[["⬅️ Menu", "menu"]]]));
+    }
+
+    const buttons = rows.results.map(p => [[
+      `${p.enabled ? "🟢" : "🔴"} ${p.name} (${p.provider_type})`,
+      data === "p_test" ? `test:${p.id}` : `detail:${p.id}`
+    ]]);
+
+    buttons.push([["⬅️ Menu", "menu"]]);
+
+    return edit(env, chat, mid,
+      data === "p_test" ? "Pilih panel untuk tes:" : "Daftar panel:",
+      keyboard(buttons));
+  }
+  
   if (data.startsWith("detail:")) {
     const pid = Number(data.split(":")[1]);
     const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
