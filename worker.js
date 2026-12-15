@@ -43,6 +43,22 @@ function isWhatsApp(sender, sms) {
   return /whatsapp|\bwa\b|wabusiness|wa business|whats app/.test(text);
 }
 
+// ==================== EMOJI PREMIUM ====================
+const EMOJI = {
+  wa:      { id: "5368324170671202286", fallback: "🟢" },
+  panel:   { id: "5368324170671202286", fallback: "🤖" },
+  channel: { id: "5368324170671202286", fallback: "🔔" },
+  otp:     { id: "5368324170671202286", fallback: "🔑" },
+  prefix:  { id: "5368324170671202286", fallback: "⚙️" },
+  rate:    { id: "5368324170671202286", fallback: "💰" }
+};
+
+function ce(key) {
+  const e = EMOJI[key];
+  if (!e) return "";
+  return `<tg-emoji emoji-id="${e.id}">${e.fallback}</tg-emoji>`;
+}
+
 // ==================== TEMPLATE PROVIDER ====================
 const PROVIDER_TEMPLATES = {
   thirdwave: {
@@ -226,6 +242,147 @@ async function pollCustomJson(panel, env) {
   }
 }
 
+// ==================== DETEKSI NEGARA & BENDERA SEMUA NEGARA ====================
+function flagEmoji(code) {
+  if (!code || code.length !== 2) return "🌐";
+  return code.toUpperCase().replace(/./g, c =>
+    String.fromCodePoint(127397 + c.charCodeAt(0))
+  );
+}
+
+const OPERATOR_MAP = [
+  [/indo|telkom|indosat|xl|axis|tri|smartfren|by\.u/i, "ID"],
+  [/malaysia|maxis|celcom|digi|umobile|unifi/i, "MY"],
+  [/singapore|singtel|starhub|m1|gomo/i, "SG"],
+  [/thailand|ais|dtac|true|truemove/i, "TH"],
+  [/vietnam|viettel|vinaphone|mobifone|vietnamobile/i, "VN"],
+  [/philippine|globe|smart|sun cellular|dito/i, "PH"],
+  [/brunei|dst|progresif|imagine/i, "BN"],
+  [/cambodia|metfone|cellcard|smart/i, "KH"],
+  [/laos|unitel|beeline|etl/i, "LA"],
+  [/myanmar|mpt|ooredoo|telenor|atom/i, "MM"],
+  [/china|chinese|cmcc|cmnet|unicom|chinamobile/i, "CN"],
+  [/hong kong|hkbn|csL|smarTone|china mobile hk/i, "HK"],
+  [/taiwan|chunghwa|fareastone|taiwan mobile/i, "TW"],
+  [/japan|ntt|docomo|softbank|au|rakuten/i, "JP"],
+  [/korea|sk telecom|kt|lg u\+/i, "KR"],
+  [/india|jio|airtel|vi |vodafone idea|bsnl/i, "IN"],
+  [/pakistan|jazz|zong|telenor pk|ufone/i, "PK"],
+  [/bangladesh|grameen|robi|banglalink|teletalk/i, "BD"],
+  [/sri lanka|dialog|mobitel|hutch|airtel lk/i, "LK"],
+  [/nepal|ntc|ncell|smart cell/i, "NP"],
+  [/turkey|türkiye|turkcell|vodafone tr|türk telekom/i, "TR"],
+  [/uae|emirates|etisalat|du /i, "AE"],
+  [/saudi|stc|mobily|zain/i, "SA"],
+  [/qatar|ooredoo qa|vodafone qa/i, "QA"],
+  [/kuwait|zain kw|stc kw|ooredoo kw/i, "KW"],
+  [/bahrain|batelco|stc bh|zain bh/i, "BH"],
+  [/oman|omantel|ooredoo om/i, "OM"],
+  [/jordan|zain jo|orange jo|umniah/i, "JO"],
+  [/lebanon|touch|alfa|mtc/i, "LB"],
+  [/iraq|zain iq|asiacell|korek/i, "IQ"],
+  [/iran|mci|irancell|rightel/i, "IR"],
+  [/israel|partner|cellcom|pelephone/i, "IL"],
+  [/france|orange|sfr|bouygues|free mobile/i, "FR"],
+  [/germany|telekom|vodafone de|o2|e-plus/i, "DE"],
+  [/united kingdom|uk|ee|o2 uk|vodafone uk|three uk/i, "GB"],
+  [/spain|movistar|vodafone es|orange es|yoigo/i, "ES"],
+  [/italy|tim|vodafone it|windtre|iliad/i, "IT"],
+  [/netherlands|kpn|vodafone nl|t-mobile nl|odido/i, "NL"],
+  [/belgium|proximus|orange be|base/i, "BE"],
+  [/switzerland|swisscom|salt|sunrise/i, "CH"],
+  [/austria|a1|magenta|drei/i, "AT"],
+  [/sweden|telia|tele2|telenor se|3 se/i, "SE"],
+  [/norway|telenor no|telia no|ice/i, "NO"],
+  [/denmark|t dc|telia dk|3 dk/i, "DK"],
+  [/finland|elisa|telia fi|dna/i, "FI"],
+  [/poland|orange pl|play|plus|t-mobile pl/i, "PL"],
+  [/portugal|meo|nos|vodafone pt/i, "PT"],
+  [/greece|cosmote|vodafone gr|wind/i, "GR"],
+  [/romania|orange ro|vodafone ro|telekom ro|digi/i, "RO"],
+  [/ukraine|kyivstar|vodafone ua|lifecell/i, "UA"],
+  [/russia|mts|megafon|beeline|tele2 ru/i, "RU"],
+  [/czech|o2 cz|t-mobile cz|vodafone cz/i, "CZ"],
+  [/hungary|telekom hu|vodafone hu|telenor hu|digi/i, "HU"],
+  [/united states|usa|verizon|at&t|t-mobile us|sprint|mint/i, "US"],
+  [/canada|rogers|bell|telus|freedom|koodo/i, "CA"],
+  [/mexico|telcel|movistar mx|at&t mx/i, "MX"],
+  [/brazil|vivo|claro|tim br|oi/i, "BR"],
+  [/argentina|claro ar|movistar ar|personal/i, "AR"],
+  [/chile|entel|movistar cl|claro cl|wom/i, "CL"],
+  [/colombia|claro co|movistar co|tigo/i, "CO"],
+  [/peru|claro pe|movistar pe|entel pe|bitel/i, "PE"],
+  [/venezuela|movistar ve|digitel|movilnet/i, "VE"],
+  [/nigeria|mtn ng|glo|airtel ng|9mobile/i, "NG"],
+  [/kenya|safaricom|airtel ke|telkom ke/i, "KE"],
+  [/south africa|vodacom|mtn za|cell c|telkom/i, "ZA"],
+  [/egypt|vodafone eg|orange eg|etisalat misr|we/i, "EG"],
+  [/morocco|maroc telecom|inwi|orange ma/i, "MA"],
+  [/algeria|mobilis|djezzy|ooredoo dz/i, "DZ"],
+  [/ghana|mtn gh|vodafone gh|airteltigo/i, "GH"],
+  [/ethiopia|ethio telecom|safaricom et/i, "ET"],
+  [/tanzania|vodacom tz|airtel tz|tigo tz|halotel/i, "TZ"],
+  [/australia|telstra|optus|vodafone au/i, "AU"],
+  [/new zealand|vodafone nz|spark|2degrees/i, "NZ"],
+  [/fiji|vodafone fj|digicel fj/i, "FJ"]
+];
+
+function detectCountry(range, number) {
+  const r = (range || "").toLowerCase();
+  for (const [re, code] of OPERATOR_MAP) {
+    if (re.test(r)) return code;
+  }
+  const p = (number || "").replace(/\D/g, "");
+  if (p.startsWith("1")) return "US";
+  if (p.startsWith("44")) return "GB";
+  if (p.startsWith("33")) return "FR";
+  if (p.startsWith("49")) return "DE";
+  if (p.startsWith("81")) return "JP";
+  if (p.startsWith("82")) return "KR";
+  if (p.startsWith("86")) return "CN";
+  if (p.startsWith("91")) return "IN";
+  if (p.startsWith("60")) return "MY";
+  if (p.startsWith("65")) return "SG";
+  if (p.startsWith("66")) return "TH";
+  if (p.startsWith("84")) return "VN";
+  if (p.startsWith("63")) return "PH";
+  if (p.startsWith("62")) return "ID";
+  if (p.startsWith("61")) return "AU";
+  if (p.startsWith("55")) return "BR";
+  if (p.startsWith("7")) return "RU";
+  if (p.startsWith("90")) return "TR";
+  if (p.startsWith("20")) return "EG";
+  if (p.startsWith("27")) return "ZA";
+  if (p.startsWith("234")) return "NG";
+  if (p.startsWith("254")) return "KE";
+  return "ID";
+}
+
+// ==================== EKSTRAKSI OTP UNIVERSAL ====================
+function extractOtp(rawSms) {
+  let otpCode = "";
+
+  let m = rawSms.match(/(?:code|otp|kode|verification|vérification|pin|passcode)\D{0,10}(\d{3,8}(?:[-\s]\d{2,4})?)/i);
+  if (m) otpCode = m[1].replace(/[-\s]/g, "");
+
+  if (!otpCode) {
+    m = rawSms.match(/<#>\s*([A-Z0-9]{1,3}[-\s]?\d{3,8})/i);
+    if (m) otpCode = m[1].replace(/\s/g, "");
+  }
+
+  if (!otpCode) {
+    const nums = rawSms.match(/\b\d{4,8}\b/g);
+    if (nums && nums.length) otpCode = nums[nums.length - 1];
+  }
+
+  if (!otpCode) {
+    m = rawSms.match(/\b([A-Z0-9]{5,8})\b/);
+    otpCode = m ? m[1] : rawSms.slice(0, 15);
+  }
+
+  return otpCode;
+}
+
 // ==================== FORWARD OTP KE GRUP ====================
 async function forwardOtp(data, env) {
   const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='otp'").all();
@@ -234,50 +391,37 @@ async function forwardOtp(data, env) {
   const number = (data.number || "-").toString();
   const rawSms = (data.sms || "-").toString();
   const range  = (data.range || "").toString();
-  const rate   = (data.rate || "").toString();
 
-  const otpMatch = rawSms.match(/\b(\d{4,8})\b/)
-                || rawSms.match(/\b([A-Z0-9]{4,8}-[A-Z0-9]{2,8})\b/)
-                || rawSms.match(/\b([A-Z0-9]{5,8})\b/);
-  const otpCode = otpMatch ? otpMatch[0] : rawSms.slice(0, 15);
+  const otpCode = extractOtp(rawSms);
   const prefix = number.replace(/\D/g, "").slice(0, 6) || "-";
-
-  let country = "ID", flag = "🇮🇩";
-  if (/indo|telkom|xl|axis|tri|smartfren/i.test(range)) { country = "ID"; flag = "🇮🇩"; }
-  else if (/malaysia|maxis|celcom|digi/i.test(range)) { country = "MY"; flag = "🇲🇾"; }
-  else if (/singapore|singtel|starhub/i.test(range)) { country = "SG"; flag = "🇸🇬"; }
-  else if (/france|orange|sfr|bouygues/i.test(range)) { country = "FR"; flag = "🇫🇷"; }
-  else if (/vietnam|viettel/i.test(range)) { country = "VN"; flag = "🇻🇳"; }
-  else if (/philippines|globe|smart/i.test(range)) { country = "PH"; flag = "🇵🇭"; }
+  const country = detectCountry(range, number);
+  const flag = flagEmoji(country);
 
   const panelUrl   = await getSetting(env, "panel_url", "https://t.me/your_panel");
   const channelUrl = await getSetting(env, "channel_url", "https://t.me/your_channel");
 
-  const cardText =
-    `<b>${flag} WA | 🟢 ${escapeHtml(number)} #${country}</b>\n` +
-    `⚙️ <b>Prefix:</b> ${escapeHtml(prefix)}` +
-    (rate ? `\n💰 <b>Rate:</b> ${escapeHtml(rate)}` : "");
+  // 1 PESAN GABUNGAN
+  const text =
+    `<b>${flag} WA | ${ce("wa")} ${escapeHtml(number)} #${country}</b>\n` +
+    `${ce("prefix")} <b>Prefix:</b> ${escapeHtml(prefix)}\n` +
+    `${ce("otp")} <code>${escapeHtml(otpCode)}</code>`;
 
-  const cardKeyboard = {
-    inline_keyboard: [[
-      { text: "🤖 PANEL", url: panelUrl },
-      { text: "🔔 CHANNEL", url: channelUrl }
-    ]]
-  };
-
-  const otpText = `🔑 <code>${escapeHtml(otpCode)}</code>`;
-  const otpKeyboard = {
-    inline_keyboard: [[
-      { text: "📋 Copy OTP", callback_data: `copy:${otpCode}` }
-    ]]
+  const markup = {
+    inline_keyboard: [
+      [{ text: `📋 ${otpCode}`, callback_data: `copy:${otpCode}` }],
+      [
+        { text: "🤖 PANEL", url: panelUrl },
+        { text: "🔔 CHANNEL", url: channelUrl }
+      ]
+    ]
   };
 
   for (const g of groups.results) {
     await api(env, "sendMessage", {
-      chat_id: g.chat_id, text: cardText, parse_mode: "HTML", reply_markup: cardKeyboard
-    });
-    await api(env, "sendMessage", {
-      chat_id: g.chat_id, text: otpText, parse_mode: "HTML", reply_markup: otpKeyboard
+      chat_id: g.chat_id,
+      text,
+      parse_mode: "HTML",
+      reply_markup: markup
     });
   }
 }
@@ -345,11 +489,9 @@ async function callback(q, env) {
   const data = q.data;
 
   if (data.startsWith("copy:")) {
-    const otp = data.slice(5);
+    // jawab tanpa popup
     return api(env, "answerCallbackQuery", {
-      callback_query_id: q.id,
-      text: `Kode OTP: ${otp}\n(Tekan lama pada teks untuk menyalin)`,
-      show_alert: true
+      callback_query_id: q.id
     });
   }
 
@@ -388,7 +530,7 @@ async function callback(q, env) {
     return edit(env, chat, mid, "Kirim nama panel:", keyboard([[["❌ Batal", "cancel"]]]));
   }
 
-    if (data === "p_list" || data === "p_test") {
+  if (data === "p_list" || data === "p_test") {
     const rows = await env.DB.prepare(
       "SELECT id,name,enabled,provider_type FROM panels ORDER BY id DESC"
     ).all();
@@ -409,7 +551,7 @@ async function callback(q, env) {
       data === "p_test" ? "Pilih panel untuk tes:" : "Daftar panel:",
       keyboard(buttons));
   }
-  
+
   if (data.startsWith("detail:")) {
     const pid = Number(data.split(":")[1]);
     const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
