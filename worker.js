@@ -576,18 +576,46 @@ async function groupPicker(chat, uid, env, q) {
     : api("sendMessage", data, env);
 }
 
-async function safeTest(url) {
+async function safeTest(panel, env) {
   try {
-    const r = await fetch(url, {
+    const headers = {
+      "Accept": "application/json"
+    };
+
+    let url = panel.url;
+
+    if (panel.auth_type === "bearer") {
+      const token = env[panel.secret_name];
+      if (!token) throw new Error("Secret belum tersedia");
+
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    if (panel.auth_type === "x-api-key") {
+      const key = env[panel.secret_name];
+      if (!key) throw new Error("Secret belum tersedia");
+
+      headers["X-API-Key"] = key;
+    }
+
+    if (panel.auth_type === "url-key") {
+      const key = env[panel.secret_name];
+      if (!key) throw new Error("Secret belum tersedia");
+
+      const parsed = new URL(url);
+      parsed.searchParams.set("api_key", key);
+      url = parsed.toString();
+    }
+
+    const response = await fetch(url, {
       method: "GET",
+      headers,
       signal: AbortSignal.timeout(10000)
     });
 
-    // Hanya cek status HTTP.
-    // Tidak membaca atau meneruskan isi SMS.
     return {
-      ok: r.ok,
-      status: r.status
+      ok: response.ok,
+      status: response.status
     };
   } catch {
     return {
