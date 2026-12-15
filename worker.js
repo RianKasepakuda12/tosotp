@@ -508,7 +508,7 @@ async function callback(q, env) {
     const pUrl = await getSetting(env, "panel_url", "-");
     const cUrl = await getSetting(env, "channel_url", "-");
     return edit(env, chat, mid,
-      `⚙️ <b>Seting Link</b>\n\n🤖 PANEL: <code>${escapeHtml(pUrl)}</code>\n🔔 CHANNEL: <code>${escapeHtml(cUrl)}</code>`,
+      `⚙️ <b>Seting Link</b>\n\n⚒️ METHOD: <code>${escapeHtml(pUrl)}</code>\n🔫 NUMBER: <code>${escapeHtml(cUrl)}</code>`,
       keyboard([
         [["✏️ Ubah PANEL", "set_panel_url"]],
         [["✏️ Ubah CHANNEL", "set_channel_url"]],
