@@ -400,22 +400,26 @@ async function forwardOtp(data, env) {
   const country = detectCountry(range, number);
   const flag = flagEmoji(country);
 
-  const panelUrl   = await getSetting(env, "panel_url", "https://t.me/your_panel");
-  const channelUrl = await getSetting(env, "channel_url", "https://t.me/your_channel");
+  const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
+  const cleanNumber = number.replace(/\D/g, "");
+  const numberUrl = `https://wa.me/${cleanNumber}`;
 
-  const text =
-    `<b>${flag} WA | ${ce("wa")} ${escapeHtml(number)} #${country}</b>\n` +
-    `${ce("prefix")} <b>Prefix:</b> ${escapeHtml(prefix)}\n` +
-    `${ce("otp")} <code>${escapeHtml(otpCode)}</code>`;
+  // Kotak 2x2 dengan ikon copy ⧉ di dalam
+  const cardBox =
+    `┌────────────────────┬────────────────────┐\n` +
+    `│ 🟢 WhatsApp        │ #${escapeHtml(country)} ${escapeHtml(number)}\n` +
+    `│ ${flag} ${escapeHtml(range.slice(0, 16).padEnd(18))} │\n` +
+    `├────────────────────┼────────────────────┤\n` +
+    `│ 🔑 ${escapeHtml(otpCode).padEnd(10)} ⧉ │ Prefix #${escapeHtml(prefix)}\n` +
+    `└────────────────────┴────────────────────┘`;
+
+  const text = `<pre>${cardBox}</pre>`;
 
   const markup = {
-    inline_keyboard: [
-      [{ text: `📋 ${otpCode}`, callback_data: `copy:${otpCode}` }],
-      [
-        { text: "🤖 PANEL", url: panelUrl },
-        { text: "🔔 CHANNEL", url: channelUrl }
-      ]
-    ]
+    inline_keyboard: [[
+      { text: "📱 NUMBER", url: numberUrl },
+      { text: "⚙️ METHOD", url: methodUrl }
+    ]]
   };
 
   for (const g of groups.results) {
@@ -583,11 +587,16 @@ async function callback(q, env) {
   if (data === "set_links") {
     const pUrl = await getSetting(env, "panel_url", "-");
     const cUrl = await getSetting(env, "channel_url", "-");
+    const mUrl = await getSetting(env, "method_url", "-");
     return edit(env, chat, mid,
-      `⚙️ <b>Seting Link</b>\n\n🤖 PANEL: <code>${escapeHtml(pUrl)}</code>\n🔔 CHANNEL: <code>${escapeHtml(cUrl)}</code>`,
+      `⚙️ <b>Seting Link</b>\n\n` +
+      `🤖 PANEL: <code>${escapeHtml(pUrl)}</code>\n` +
+      `🔔 CHANNEL: <code>${escapeHtml(cUrl)}</code>\n` +
+      `⚙️ METHOD: <code>${escapeHtml(mUrl)}</code>`,
       keyboard([
         [["✏️ Ubah PANEL", "set_panel_url"]],
         [["✏️ Ubah CHANNEL", "set_channel_url"]],
+        [["✏️ Ubah METHOD", "set_method_url"]],
         [["⬅️ Menu", "menu"]]
       ]));
   }
@@ -598,6 +607,10 @@ async function callback(q, env) {
   if (data === "set_channel_url") {
     await setSession(env, uid, { step: "set_channel_url" });
     return edit(env, chat, mid, "Kirim URL CHANNEL:", keyboard([[["❌ Batal", "cancel"]]]));
+  }
+  if (data === "set_method_url") {
+    await setSession(env, uid, { step: "set_method_url" });
+    return edit(env, chat, mid, "Kirim URL METHOD:", keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   // ---- Panel ----
@@ -801,9 +814,7 @@ async function callback(q, env) {
 
   // ---- Auto BC 24 jam ----
   if (data === "abc_start") {
-    const rows = await env.DB.prepare(
-      "SELECT id FROM auto_broadcast"
-    ).all();
+    const rows = await env.DB.prepare("SELECT id FROM auto_broadcast").all();
     const total = rows.results.length;
 
     return edit(env, chat, mid,
@@ -981,6 +992,13 @@ async function message(m, env) {
     await setSetting(env, "channel_url", url);
     await clearSession(env, uid);
     return say(env, chat, "✅ Link CHANNEL disimpan.", mainMenu());
+  }
+  if (s.step === "set_method_url") {
+    const url = (m.text || "").trim();
+    if (!/^https?:\/\//i.test(url)) return say(env, chat, "URL tidak valid.");
+    await setSetting(env, "method_url", url);
+    await clearSession(env, uid);
+    return say(env, chat, "✅ Link METHOD disimpan.", mainMenu());
   }
 
   // ---- PANEL FLOW ----
