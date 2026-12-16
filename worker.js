@@ -7,7 +7,7 @@ export default {
     const url = new URL(req.url);
 
     if (url.pathname === "/") {
-      return new Response("EXE OTP PANEL (Multi-Provider + WA Filter + Full Broadcast + Album + AutoBC) aktif.");
+      return new Response("EXE OTP PANEL (Multi-Provider + WA Filter + Full Broadcast + Album + AutoBC + TestFwd) aktif.");
     }
 
     if (url.pathname === "/webhook" && req.method === "POST") {
@@ -386,6 +386,19 @@ function extractOtp(rawSms) {
   return otpCode;
 }
 
+// ==================== FORMAT KOTAK OTP ====================
+function buildOtpBox({ number, otpCode, range, country, prefix }) {
+  const flag = flagEmoji(country);
+  const box =
+    `┌────────────────────┬────────────────────┐\n` +
+    `│ 🟢 WhatsApp        │ #${escapeHtml(country)} ${escapeHtml(number)}\n` +
+    `│ ${flag} ${escapeHtml(range.slice(0, 16).padEnd(18))} │\n` +
+    `├────────────────────┼────────────────────┤\n` +
+    `│ 🔑 ${escapeHtml(otpCode).padEnd(10)} ⧉ │ Prefix #${escapeHtml(prefix)}\n` +
+    `└────────────────────┴────────────────────┘`;
+  return `<pre>${box}</pre>`;
+}
+
 // ==================== FORWARD OTP KE GRUP ====================
 async function forwardOtp(data, env) {
   const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='otp'").all();
@@ -398,22 +411,12 @@ async function forwardOtp(data, env) {
   const otpCode = extractOtp(rawSms);
   const prefix = number.replace(/\D/g, "").slice(0, 6) || "-";
   const country = detectCountry(range, number);
-  const flag = flagEmoji(country);
 
   const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
   const cleanNumber = number.replace(/\D/g, "");
   const numberUrl = `https://wa.me/${cleanNumber}`;
 
-  // Kotak 2x2 dengan ikon copy ⧉ di dalam
-  const cardBox =
-    `┌────────────────────┬────────────────────┐\n` +
-    `│ 🟢 WhatsApp        │ #${escapeHtml(country)} ${escapeHtml(number)}\n` +
-    `│ ${flag} ${escapeHtml(range.slice(0, 16).padEnd(18))} │\n` +
-    `├────────────────────┼────────────────────┤\n` +
-    `│ 🔑 ${escapeHtml(otpCode).padEnd(10)} ⧉ │ Prefix #${escapeHtml(prefix)}\n` +
-    `└────────────────────┴────────────────────┘`;
-
-  const text = `<pre>${cardBox}</pre>`;
+  const text = buildOtpBox({ number, otpCode, range, country, prefix });
 
   const markup = {
     inline_keyboard: [[
@@ -556,7 +559,7 @@ function mainMenu() {
     [["➕ Add Grup OTP", "g_otp"], ["📋 Daftar Grup OTP", "gl_otp"]],
     [["➕ Add Grup BC", "g_bc"], ["📋 Daftar Grup BC", "gl_bc"]],
     [["📢 Broadcast", "bc_start"], ["⏰ Auto BC 24j", "abc_start"]],
-    [["⚙️ Seting Link", "set_links"]]
+    [["🧪 Tes Forward", "test_fwd"], ["⚙️ Seting Link", "set_links"]]
   ]);
 }
 const showMenu = (env, chat, mid = null) => {
@@ -581,6 +584,60 @@ async function callback(q, env) {
   if (data === "menu" || data === "cancel") {
     await clearSession(env, uid);
     return showMenu(env, chat, mid);
+  }
+
+  // ---- Tes Forward ----
+  if (data === "test_fwd") {
+    const groups = await env.DB.prepare(
+      "SELECT chat_id FROM groups WHERE group_type='otp'"
+    ).all();
+
+    if (!groups.results.length) {
+      return edit(env, chat, mid,
+        "❌ Belum ada Grup OTP. Tambahkan lewat ➕ Add Grup OTP dulu.",
+        keyboard([[["⬅️ Menu", "menu"]]]));
+    }
+
+    await edit(env, chat, mid,
+      `⏳ Mengirim tes forward ke ${groups.results.length} grup OTP...`,
+      keyboard([[["⬅️ Menu", "menu"]]]));
+
+    const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
+    const sampleNumber = "6281234567890";
+    const samplePrefix = "628123";
+    const sampleOtp = "99072";
+    const sampleRange = "Indonesia Telkomsel";
+    const sampleCountry = "ID";
+
+    const text = buildOtpBox({
+      number: sampleNumber,
+      otpCode: sampleOtp,
+      range: sampleRange,
+      country: sampleCountry,
+      prefix: samplePrefix
+    });
+
+    const markup = {
+      inline_keyboard: [[
+        { text: "📱 NUMBER", url: `https://wa.me/${sampleNumber}` },
+        { text: "⚙️ METHOD", url: methodUrl }
+      ]]
+    };
+
+    let sent = 0, failed = 0;
+    for (const g of groups.results) {
+      const res = await api(env, "sendMessage", {
+        chat_id: g.chat_id,
+        text,
+        parse_mode: "HTML",
+        reply_markup: markup
+      });
+      if (res.ok) sent++; else failed++;
+    }
+
+    return edit(env, chat, mid,
+      `🧪 <b>Tes Forward Selesai</b>\n\n✅ Berhasil: ${sent} grup\n❌ Gagal: ${failed} grup`,
+      keyboard([[["⬅️ Menu", "menu"]]]));
   }
 
   // ---- Seting Link ----
