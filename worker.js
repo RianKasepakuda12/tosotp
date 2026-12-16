@@ -306,14 +306,18 @@ async function forwardOtp(data, env) {
     `${ce("prefix")} <b>Prefix:</b> ${escapeHtml(prefix)}`;
 
   const markup = {
-    inline_keyboard: [
-      [{ text: `${ce("otp")} ${otpCode}`, copy_text: { text: otpCode } }],
-      [
-        { text: "📞 Number", url: numberUrl },
-        { text: "⚙️ METHOD", url: methodUrl }
-      ]
+  inline_keyboard: [
+    [{
+      text: otpCode,
+      copy_text: { text: otpCode },
+      icon_custom_emoji_id: "5082628525303792441"
+    }],
+    [
+      { text: "📞 Number", url: numberUrl },
+      { text: "⚙️ METHOD", url: methodUrl }
     ]
-  };
+  ]
+};
 
   for (const g of groups.results) {
     await api(env, "sendMessage", {
