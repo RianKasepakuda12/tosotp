@@ -1,11 +1,13 @@
 const TG = "https://api.telegram.org";
 
+const albumBuffer = new Map();
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
 
     if (url.pathname === "/") {
-      return new Response("EXE OTP PANEL (Multi-Provider + WA Filter + Full Broadcast) aktif.");
+      return new Response("EXE OTP PANEL (Multi-Provider + WA Filter + Full Broadcast + Album + AutoBC) aktif.");
     }
 
     if (url.pathname === "/webhook" && req.method === "POST") {
@@ -34,6 +36,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(pollAllPanels(env));
+    ctx.waitUntil(autoBroadcastDaily(env));
   }
 };
 
@@ -242,7 +245,7 @@ async function pollCustomJson(panel, env) {
   }
 }
 
-// ==================== DETEKSI NEGARA & BENDERA SEMUA NEGARA ====================
+// ==================== DETEKSI NEGARA & BENDERA ====================
 function flagEmoji(code) {
   if (!code || code.length !== 2) return "🌐";
   return code.toUpperCase().replace(/./g, c =>
@@ -400,7 +403,6 @@ async function forwardOtp(data, env) {
   const panelUrl   = await getSetting(env, "panel_url", "https://t.me/your_panel");
   const channelUrl = await getSetting(env, "channel_url", "https://t.me/your_channel");
 
-  // 1 PESAN GABUNGAN
   const text =
     `<b>${flag} WA | ${ce("wa")} ${escapeHtml(number)} #${country}</b>\n` +
     `${ce("prefix")} <b>Prefix:</b> ${escapeHtml(prefix)}\n` +
@@ -423,6 +425,92 @@ async function forwardOtp(data, env) {
       parse_mode: "HTML",
       reply_markup: markup
     });
+  }
+}
+
+// ==================== ALBUM BROADCAST FLUSH ====================
+async function flushAlbum(key, env, uid, adminChatId) {
+  const items = albumBuffer.get(key);
+  albumBuffer.delete(key);
+
+  if (!items || !items.length) return;
+
+  const s = await getSession(env, uid);
+  if (!s || s.step !== "broadcast") return;
+
+  let caption = "";
+  for (const it of items) {
+    if (it.caption) { caption = it.caption; break; }
+  }
+
+  const media = items.map((it, i) => {
+    let type = "photo";
+    let fileId = it.photo?.[it.photo.length - 1]?.file_id;
+
+    if (it.document) { type = "document"; fileId = it.document.file_id; }
+    else if (it.video) { type = "video"; fileId = it.video.file_id; }
+    else if (it.audio) { type = "audio"; fileId = it.audio.file_id; }
+
+    const obj = { type, media: fileId };
+    if (i === 0 && caption) {
+      obj.caption = caption;
+      obj.parse_mode = "HTML";
+    }
+    return obj;
+  });
+
+  await setSession(env, uid, {
+    step: "bc_confirm",
+    is_album: true,
+    media,
+    caption,
+    preview_text: `[🖼 Album ${items.length} media] ${caption.slice(0, 120)}`
+  });
+
+  return say(env, adminChatId,
+    `📢 <b>Preview Broadcast Album</b>\n\n${escapeHtml(caption.slice(0, 200) || "[Tanpa caption]")}\n\n` +
+    `📦 Total media: ${items.length}\n\nKirim ke semua grup BC?`,
+    keyboard([
+      [["✅ Kirim", "bc_send"]],
+      [["❌ Batal", "bc_cancel"]]
+    ]));
+}
+
+// ==================== AUTO BROADCAST 24 JAM ====================
+async function autoBroadcastDaily(env) {
+  const rules = await env.DB.prepare("SELECT * FROM auto_broadcast WHERE enabled=1").all();
+  if (!rules.results.length) return;
+
+  const now = Date.now();
+
+  for (const r of rules.results) {
+    const lastRun = r.last_run ? new Date(r.last_run).getTime() : 0;
+    const intervalMs = (r.interval_hours || 24) * 60 * 60 * 1000;
+    if (now - lastRun < intervalMs) continue;
+
+    const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
+
+    if (r.media_json) {
+      // Auto BC album
+      try {
+        const media = JSON.parse(r.media_json);
+        for (const g of groups.results) {
+          await api(env, "sendMediaGroup", { chat_id: g.chat_id, media });
+        }
+      } catch (e) { console.error("auto album error", e); }
+    } else {
+      for (const g of groups.results) {
+        await api(env, "copyMessage", {
+          chat_id: g.chat_id,
+          from_chat_id: r.chat_id,
+          message_id: r.message_id
+        });
+      }
+    }
+
+    await env.DB.prepare(
+      "UPDATE auto_broadcast SET last_run=CURRENT_TIMESTAMP WHERE id=?"
+    ).bind(r.id).run();
   }
 }
 
@@ -473,7 +561,8 @@ function mainMenu() {
     [["🧪 Test API", "p_test"], ["📊 Statistik", "stats"]],
     [["➕ Add Grup OTP", "g_otp"], ["📋 Daftar Grup OTP", "gl_otp"]],
     [["➕ Add Grup BC", "g_bc"], ["📋 Daftar Grup BC", "gl_bc"]],
-    [["📢 Broadcast", "bc_start"], ["⚙️ Seting Link", "set_links"]]
+    [["📢 Broadcast", "bc_start"], ["⏰ Auto BC 24j", "abc_start"]],
+    [["⚙️ Seting Link", "set_links"]]
   ]);
 }
 const showMenu = (env, chat, mid = null) => {
@@ -489,10 +578,7 @@ async function callback(q, env) {
   const data = q.data;
 
   if (data.startsWith("copy:")) {
-    // jawab tanpa popup
-    return api(env, "answerCallbackQuery", {
-      callback_query_id: q.id
-    });
+    return api(env, "answerCallbackQuery", { callback_query_id: q.id });
   }
 
   await api(env, "answerCallbackQuery", { callback_query_id: q.id });
@@ -508,7 +594,7 @@ async function callback(q, env) {
     const pUrl = await getSetting(env, "panel_url", "-");
     const cUrl = await getSetting(env, "channel_url", "-");
     return edit(env, chat, mid,
-      `⚙️ <b>Seting Link</b>\n\n⚒️ METHOD: <code>${escapeHtml(pUrl)}</code>\n🔫 NUMBER: <code>${escapeHtml(cUrl)}</code>`,
+      `⚙️ <b>Seting Link</b>\n\n🤖 PANEL: <code>${escapeHtml(pUrl)}</code>\n🔔 CHANNEL: <code>${escapeHtml(cUrl)}</code>`,
       keyboard([
         [["✏️ Ubah PANEL", "set_panel_url"]],
         [["✏️ Ubah CHANNEL", "set_channel_url"]],
@@ -678,12 +764,13 @@ async function callback(q, env) {
     await setSession(env, uid, { step: "broadcast" });
     return edit(env, chat, mid,
       "📢 <b>Broadcast</b>\n\n" +
-      "Kirim pesan apapun untuk broadcast:\n" +
-      "• Teks berformat (bold, italic, link, dll)\n" +
-      "• Foto / Video / GIF\n" +
-      "• Dokumen / File\n" +
-      "• Audio / Voice / Stiker\n\n" +
-      "Semua format diteruskan utuh via copyMessage.",
+      "Kirim pesan untuk broadcast:\n" +
+      "• Teks berformat (bold, italic, link, code)\n" +
+      "• Foto + caption\n" +
+      "• Dokumen + caption\n" +
+      "• Video / GIF / Audio / Voice / Stiker\n" +
+      "• Album (beberapa foto/dokumen sekaligus + caption)\n\n" +
+      "Semua format diteruskan utuh via copyMessage / sendMediaGroup.",
       keyboard([[["❌ Batal", "cancel"]]]));
   }
 
@@ -695,13 +782,20 @@ async function callback(q, env) {
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
     let sent = 0, failed = 0;
 
-    for (const g of groups.results) {
-      const r = await api(env, "copyMessage", {
-        chat_id: g.chat_id,
-        from_chat_id: s.source_chat,
-        message_id: s.source_message_id
-      });
-      if (r.ok) sent++; else failed++;
+    if (s.is_album && Array.isArray(s.media)) {
+      for (const g of groups.results) {
+        const r = await api(env, "sendMediaGroup", { chat_id: g.chat_id, media: s.media });
+        if (r.ok) sent++; else failed++;
+      }
+    } else {
+      for (const g of groups.results) {
+        const r = await api(env, "copyMessage", {
+          chat_id: g.chat_id,
+          from_chat_id: s.source_chat,
+          message_id: s.source_message_id
+        });
+        if (r.ok) sent++; else failed++;
+      }
     }
 
     await clearSession(env, uid);
@@ -711,6 +805,37 @@ async function callback(q, env) {
   }
 
   if (data === "bc_cancel") {
+    await clearSession(env, uid);
+    return showMenu(env, chat, mid);
+  }
+
+  // ---- Auto BC 24 jam ----
+  if (data === "abc_start") {
+    await setSession(env, uid, { step: "abc_message" });
+    return edit(env, chat, mid,
+      "⏰ <b>Auto Broadcast 24 Jam</b>\n\n" +
+      "Kirim pesan (teks/foto/video/dokumen/stiker/dll) yang akan dikirim otomatis ke semua grup BC tiap 24 jam.\n\n" +
+      "Pesan asli akan disimpan dan di-copy utuh via copyMessage.",
+      keyboard([[["❌ Batal", "cancel"]]]));
+  }
+
+  if (data === "abc_save") {
+    const s = await getSession(env, uid);
+    if (!s || s.step !== "abc_confirm") return showMenu(env, chat, mid);
+    await setSession(env, uid, { step: "abc_saving" });
+
+    await env.DB.prepare(
+      "INSERT INTO auto_broadcast(chat_id,message_id,interval_hours,enabled) VALUES(?,?,24,1)"
+    ).bind(s.source_chat, s.source_message_id).run();
+
+    await clearSession(env, uid);
+    return edit(env, chat, mid,
+      "✅ Auto Broadcast 24 jam disimpan.\n" +
+      "Pesan akan dikirim ke semua grup BC tiap 24 jam.",
+      keyboard([[["⬅️ Menu", "menu"]]]));
+  }
+
+  if (data === "abc_cancel") {
     await clearSession(env, uid);
     return showMenu(env, chat, mid);
   }
@@ -735,6 +860,18 @@ async function message(m, env) {
 
   const s = await getSession(env, uid);
   if (!s) return;
+
+  // ---- ALBUM BROADCAST ----
+  if (s.step === "broadcast" && m.media_group_id) {
+    const key = `${chat}:${m.media_group_id}`;
+    if (!albumBuffer.has(key)) albumBuffer.set(key, []);
+    albumBuffer.get(key).push(m);
+
+    setTimeout(() => {
+      flushAlbum(key, env, uid, chat).catch(console.error);
+    }, 2000);
+    return;
+  }
 
   // ---- SET LINK ----
   if (s.step === "set_panel_url") {
@@ -869,6 +1006,36 @@ async function message(m, env) {
       keyboard([
         [["✅ Kirim", "bc_send"]],
         [["❌ Batal", "bc_cancel"]]
+      ]));
+  }
+
+  // ---- AUTO BROADCAST 24 JAM ----
+  if (s.step === "abc_message") {
+    const previewText = m.text
+      || m.caption
+      || (m.photo ? "[🖼 Foto]" :
+          m.video ? "[🎬 Video]" :
+          m.document ? `[📎 Dokumen: ${m.document.file_name || "file"}]` :
+          m.audio ? "[🎵 Audio]" :
+          m.voice ? "[🎙 Voice]" :
+          m.sticker ? "[🧩 Stiker]" :
+          m.animation ? "[🎞 GIF]" :
+          m.video_note ? "[⭕ Video Note]" :
+          "[Pesan]");
+
+    await setSession(env, uid, {
+      step: "abc_confirm",
+      source_chat: chat,
+      source_message_id: m.message_id,
+      preview_text: previewText
+    });
+
+    return say(env, chat,
+      `⏰ <b>Preview Auto Broadcast 24 Jam</b>\n\n${escapeHtml(previewText.slice(0, 200))}\n\n` +
+      `Pesan ini akan dikirim ke semua grup BC tiap 24 jam?`,
+      keyboard([
+        [["✅ Simpan", "abc_save"]],
+        [["❌ Batal", "abc_cancel"]]
       ]));
   }
 }
