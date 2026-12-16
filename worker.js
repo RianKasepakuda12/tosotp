@@ -417,11 +417,11 @@ async function callback(q, env) {
     const flagHtml = `<tg-emoji emoji-id="5224405893960969756">🇮🇩</tg-emoji>`;
     const text = `<b>${flagHtml} ${ce("wa")} 6281234567890 #ID</b>\n${ce("prefix")} <b>Prefix:</b> 628123`;
     const markup = {
-      inline_keyboard: [
-        [{ text: `${ce("otp")} 99072`, copy_text: { text: "99072" } }],
-        [{ text: "📞 Number", url: `${numberBase}6281234567890` }, { text: "⚙️ METHOD", url: methodUrl }]
-      ]
-    };
+  inline_keyboard: [
+    [{ text: `🔒 99072`, copy_text: { text: "99072" } }],
+    [{ text: "📞 Number", url: `${numberBase}6281234567890` }, { text: "⚙️ METHOD", url: methodUrl }]
+  ]
+};
     let sent = 0, failed = 0;
     for (const g of groups.results) {
       const r = await api(env, "sendMessage", { chat_id: g.chat_id, text, parse_mode: "HTML", reply_markup: markup });
