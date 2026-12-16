@@ -490,22 +490,12 @@ async function autoBroadcastDaily(env) {
 
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
 
-    if (r.media_json) {
-      // Auto BC album
-      try {
-        const media = JSON.parse(r.media_json);
-        for (const g of groups.results) {
-          await api(env, "sendMediaGroup", { chat_id: g.chat_id, media });
-        }
-      } catch (e) { console.error("auto album error", e); }
-    } else {
-      for (const g of groups.results) {
-        await api(env, "copyMessage", {
-          chat_id: g.chat_id,
-          from_chat_id: r.chat_id,
-          message_id: r.message_id
-        });
-      }
+    for (const g of groups.results) {
+      await api(env, "copyMessage", {
+        chat_id: g.chat_id,
+        from_chat_id: r.chat_id,
+        message_id: r.message_id
+      });
     }
 
     await env.DB.prepare(
@@ -811,12 +801,117 @@ async function callback(q, env) {
 
   // ---- Auto BC 24 jam ----
   if (data === "abc_start") {
+    const rows = await env.DB.prepare(
+      "SELECT id FROM auto_broadcast"
+    ).all();
+    const total = rows.results.length;
+
+    return edit(env, chat, mid,
+      `⏰ <b>Auto Broadcast 24 Jam</b>\n\nTotal tersimpan: <b>${total}</b>\n\nPilih aksi:`,
+      keyboard([
+        [["➕ Tambah Auto BC", "abc_add"]],
+        [["📋 Daftar Auto BC", "abc_list"]],
+        [["⬅️ Menu", "menu"]]
+      ]));
+  }
+
+  if (data === "abc_add") {
     await setSession(env, uid, { step: "abc_message" });
     return edit(env, chat, mid,
-      "⏰ <b>Auto Broadcast 24 Jam</b>\n\n" +
-      "Kirim pesan (teks/foto/video/dokumen/stiker/dll) yang akan dikirim otomatis ke semua grup BC tiap 24 jam.\n\n" +
-      "Pesan asli akan disimpan dan di-copy utuh via copyMessage.",
+      "⏰ <b>Tambah Auto Broadcast 24 Jam</b>\n\n" +
+      "Kirim pesan yang akan dikirim otomatis ke semua grup BC tiap 24 jam.\n\n" +
+      "Bisa teks/foto/video/dokumen/stiker/dll.",
       keyboard([[["❌ Batal", "cancel"]]]));
+  }
+
+  if (data === "abc_list") {
+    const rows = await env.DB.prepare(
+      "SELECT id,interval_hours,last_run,enabled FROM auto_broadcast ORDER BY id DESC"
+    ).all();
+
+    if (!rows.results.length) {
+      return edit(env, chat, mid, "Belum ada Auto BC.",
+        keyboard([
+          [["➕ Tambah", "abc_add"]],
+          [["⬅️ Kembali", "abc_start"]]
+        ]));
+    }
+
+    const buttons = rows.results.map(r => [[
+      `${r.enabled ? "🟢" : "🔴"} #${r.id} • ${r.interval_hours || 24}j • last: ${r.last_run || "-"}`,
+      `abc_detail:${r.id}`
+    ]]);
+    buttons.push([["⬅️ Kembali", "abc_start"]]);
+
+    return edit(env, chat, mid, "📋 <b>Daftar Auto BC</b>", keyboard(buttons));
+  }
+
+  if (data.startsWith("abc_detail:")) {
+    const aid = Number(data.split(":")[1]);
+    const r = await env.DB.prepare(
+      "SELECT * FROM auto_broadcast WHERE id=?"
+    ).bind(aid).first();
+    if (!r) return showMenu(env, chat, mid);
+
+    return edit(env, chat, mid,
+      `<b>Auto BC #${r.id}</b>\n` +
+      `Interval: ${r.interval_hours} jam\n` +
+      `Last run: ${r.last_run || "-"}\n` +
+      `Status: ${r.enabled ? "Aktif" : "Nonaktif"}`,
+      keyboard([
+        [["🔄 Toggle Aktif/Nonaktif", `abc_toggle:${aid}`]],
+        [["🕒 Kirim Sekarang", `abc_run:${aid}`]],
+        [["🗑 Hapus", `abc_delete:${aid}`]],
+        [["⬅️ Kembali", "abc_list"]]
+      ]));
+  }
+
+  if (data.startsWith("abc_toggle:")) {
+    const aid = Number(data.split(":")[1]);
+    await env.DB.prepare(
+      "UPDATE auto_broadcast SET enabled=1-enabled WHERE id=?"
+    ).bind(aid).run();
+    return edit(env, chat, mid,
+      "✅ Status diubah.",
+      keyboard([[["⬅️ Kembali", "abc_list"]]]));
+  }
+
+  if (data.startsWith("abc_run:")) {
+    const aid = Number(data.split(":")[1]);
+    const r = await env.DB.prepare(
+      "SELECT * FROM auto_broadcast WHERE id=?"
+    ).bind(aid).first();
+    if (!r) return edit(env, chat, mid, "Tidak ditemukan.", keyboard([[["⬅️ Kembali", "abc_list"]]]));
+
+    const groups = await env.DB.prepare(
+      "SELECT chat_id FROM groups WHERE group_type='bc'"
+    ).all();
+
+    let sent = 0, failed = 0;
+    for (const g of groups.results) {
+      const res = await api(env, "copyMessage", {
+        chat_id: g.chat_id,
+        from_chat_id: r.chat_id,
+        message_id: r.message_id
+      });
+      if (res.ok) sent++; else failed++;
+    }
+
+    await env.DB.prepare(
+      "UPDATE auto_broadcast SET last_run=CURRENT_TIMESTAMP WHERE id=?"
+    ).bind(aid).run();
+
+    return edit(env, chat, mid,
+      `🕒 <b>Force Run Auto BC #${aid}</b>\n\n✅ Berhasil: ${sent} grup\n❌ Gagal: ${failed} grup`,
+      keyboard([[["⬅️ Kembali", "abc_list"]]]));
+  }
+
+  if (data.startsWith("abc_delete:")) {
+    const aid = Number(data.split(":")[1]);
+    await env.DB.prepare("DELETE FROM auto_broadcast WHERE id=?").bind(aid).run();
+    return edit(env, chat, mid,
+      "🗑 Auto BC dihapus.",
+      keyboard([[["⬅️ Kembali", "abc_list"]]]));
   }
 
   if (data === "abc_save") {
@@ -830,8 +925,7 @@ async function callback(q, env) {
 
     await clearSession(env, uid);
     return edit(env, chat, mid,
-      "✅ Auto Broadcast 24 jam disimpan.\n" +
-      "Pesan akan dikirim ke semua grup BC tiap 24 jam.",
+      "✅ Auto Broadcast 24 jam disimpan.\nPesan akan dikirim ke semua grup BC tiap 24 jam.",
       keyboard([[["⬅️ Menu", "menu"]]]));
   }
 
