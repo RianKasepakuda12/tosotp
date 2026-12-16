@@ -29,17 +29,15 @@ function isWhatsApp(sender, sms) {
   return /whatsapp|\bwa\b|wabusiness|wa business|whats app/.test(`${sender || ""} ${sms || ""}`.toLowerCase());
 }
 
-// ==================== CUSTOM EMOJI PREMIUM ====================
+// ==================== EMOJI KEYBOARD (seragam semua user) ====================
 const EMOJI = {
-  wa:     { id: "5336814486701514414", fallback: "🟢" },
-  prefix: { id: "5336972142066047577", fallback: "⚙️" },
-  otp:    { id: "5337302974806922068", fallback: "🔒" }
+  wa:     "🟢",
+  prefix: "⚙️",
+  otp:    "🔒"
 };
 
 function ce(key) {
-  const e = EMOJI[key];
-  if (!e) return "";
-  return `<tg-emoji emoji-id="${e.id}">${e.fallback}</tg-emoji>`;
+  return EMOJI[key] || "";
 }
 
 const PROVIDER_TEMPLATES = {
@@ -193,7 +191,8 @@ async function forwardOtp(data, env) {
 
   const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
   const cleanNumber = number.replace(/\D/g, "");
-  const numberUrl = `https://wa.me/${cleanNumber}`;
+  const numberBase = await getSetting(env, "number_url", "https://wa.me/");
+  const numberUrl = `${numberBase}${cleanNumber}`;
 
   const text =
     `<b>${flag} ${ce("wa")} ${escapeHtml(number)} #${country}</b>\n` +
@@ -201,11 +200,7 @@ async function forwardOtp(data, env) {
 
   const markup = {
     inline_keyboard: [
-      [{
-        text: `${otpCode}`,
-        copy_text: { text: otpCode },
-        icon_custom_emoji_id: "5337302974806922068"
-      }],
+      [{ text: `${ce("otp")} ${otpCode}`, copy_text: { text: otpCode } }],
       [
         { text: "📞 Number", url: numberUrl },
         { text: "⚙️ METHOD", url: methodUrl }
@@ -307,11 +302,12 @@ async function callback(q, env) {
     if (!groups.results.length) return edit(env, chat, mid, "❌ Belum ada Grup OTP.", keyboard([[["⬅️ Menu", "menu"]]]));
     await edit(env, chat, mid, `⏳ Mengirim tes ke ${groups.results.length} grup...`, keyboard([[["⬅️ Menu", "menu"]]]));
     const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
+    const numberBase = await getSetting(env, "number_url", "https://wa.me/");
     const text = `<b>🇮🇩 ${ce("wa")} 6281234567890 #ID</b>\n${ce("prefix")} <b>Prefix:</b> 628123`;
     const markup = {
       inline_keyboard: [
-        [{ text: "99072", copy_text: { text: "99072" }, icon_custom_emoji_id: "5337302974806922068" }],
-        [{ text: "📞 Number", url: "https://wa.me/6281234567890" }, { text: "⚙️ METHOD", url: methodUrl }]
+        [{ text: `${ce("otp")} 99072`, copy_text: { text: "99072" } }],
+        [{ text: "📞 Number", url: `${numberBase}6281234567890` }, { text: "⚙️ METHOD", url: methodUrl }]
       ]
     };
     let sent = 0, failed = 0;
@@ -323,13 +319,20 @@ async function callback(q, env) {
   }
 
   if (data === "set_links") {
-    const p = await getSetting(env, "panel_url", "-"), c = await getSetting(env, "channel_url", "-"), m = await getSetting(env, "method_url", "-");
-    return edit(env, chat, mid, `⚙️ <b>Seting Link</b>\n\n🤖 PANEL: <code>${escapeHtml(p)}</code>\n🔔 CHANNEL: <code>${escapeHtml(c)}</code>\n⚙️ METHOD: <code>${escapeHtml(m)}</code>`,
-      keyboard([[["✏️ Ubah PANEL", "set_panel_url"]], [["✏️ Ubah CHANNEL", "set_channel_url"]], [["✏️ Ubah METHOD", "set_method_url"]], [["⬅️ Menu", "menu"]]]));
+    const m = await getSetting(env, "method_url", "-");
+    const n = await getSetting(env, "number_url", "https://wa.me/");
+    return edit(env, chat, mid,
+      `⚙️ <b>Seting Link</b>\n\n` +
+      `⚙️ METHOD: <code>${escapeHtml(m)}</code>\n` +
+      `📞 NUMBER: <code>${escapeHtml(n)}</code>`,
+      keyboard([
+        [["✏️ Ubah METHOD", "set_method_url"]],
+        [["✏️ Ubah NUMBER", "set_number_url"]],
+        [["⬅️ Menu", "menu"]]
+      ]));
   }
-  if (data === "set_panel_url") { await setSession(env, uid, { step: "set_panel_url" }); return edit(env, chat, mid, "Kirim URL PANEL:", keyboard([[["❌ Batal", "cancel"]]])); }
-  if (data === "set_channel_url") { await setSession(env, uid, { step: "set_channel_url" }); return edit(env, chat, mid, "Kirim URL CHANNEL:", keyboard([[["❌ Batal", "cancel"]]])); }
   if (data === "set_method_url") { await setSession(env, uid, { step: "set_method_url" }); return edit(env, chat, mid, "Kirim URL METHOD:", keyboard([[["❌ Batal", "cancel"]]])); }
+  if (data === "set_number_url") { await setSession(env, uid, { step: "set_number_url" }); return edit(env, chat, mid, "Kirim base URL NUMBER (contoh: <code>https://wa.me/</code> atau <code>https://panelmu.com/num/</code>):", keyboard([[["❌ Batal", "cancel"]]])); }
 
   if (data === "p_add") { await setSession(env, uid, { step: "panel_name" }); return edit(env, chat, mid, "Kirim nama panel:", keyboard([[["❌ Batal", "cancel"]]])); }
 
@@ -496,9 +499,8 @@ async function message(m, env) {
     return;
   }
 
-  if (s.step === "set_panel_url") { const u = (m.text || "").trim(); if (!/^https?:\/\//i.test(u)) return say(env, chat, "URL tidak valid."); await setSetting(env, "panel_url", u); await clearSession(env, uid); return say(env, chat, "✅ Disimpan.", mainMenu()); }
-  if (s.step === "set_channel_url") { const u = (m.text || "").trim(); if (!/^https?:\/\//i.test(u)) return say(env, chat, "URL tidak valid."); await setSetting(env, "channel_url", u); await clearSession(env, uid); return say(env, chat, "✅ Disimpan.", mainMenu()); }
   if (s.step === "set_method_url") { const u = (m.text || "").trim(); if (!/^https?:\/\//i.test(u)) return say(env, chat, "URL tidak valid."); await setSetting(env, "method_url", u); await clearSession(env, uid); return say(env, chat, "✅ Disimpan.", mainMenu()); }
+  if (s.step === "set_number_url") { const u = (m.text || "").trim(); if (!/^https?:\/\//i.test(u)) return say(env, chat, "URL tidak valid."); await setSetting(env, "number_url", u); await clearSession(env, uid); return say(env, chat, "✅ Disimpan.", mainMenu()); }
 
   if (s.step === "panel_name") { const n = (m.text || "").trim(); if (!n || n.length > 80) return say(env, chat, "Nama tidak valid."); await setSession(env, uid, { step: "panel_url", name: n }); return say(env, chat, "Kirim URL API panel (HTTPS)."); }
   if (s.step === "panel_url") {
