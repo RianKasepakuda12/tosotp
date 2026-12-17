@@ -20,15 +20,10 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 
-  // ==================== OPSI B: LOOP 24x2.5s ====================
   async scheduled(e, env, ctx) {
     ctx.waitUntil((async () => {
       for (let i = 0; i < 24; i++) {
-        try {
-          await pollAllPanels(env);
-        } catch (err) {
-          console.error("poll loop error", err);
-        }
+        try { await pollAllPanels(env); } catch (err) { console.error("poll loop error", err); }
         if (i < 23) await new Promise(r => setTimeout(r, 2500));
       }
       await autoBroadcastDaily(env);
@@ -256,13 +251,11 @@ function detectCountryAndEmoji(range, number) {
   const r = (range || "").toLowerCase();
   let countryCode = null;
   for (const [re, c] of OPERATOR_MAP) if (re.test(r)) { countryCode = c; break; }
-
   if (!countryCode) {
     for (const prefix of COUNTRY_PREFIXES) {
       if (clean.startsWith(prefix)) { countryCode = prefix; break; }
     }
   }
-
   let emojiId = null;
   if (countryCode) {
     if (COUNTRY_EMOJI_ID[countryCode]) emojiId = COUNTRY_EMOJI_ID[countryCode];
@@ -275,15 +268,29 @@ function detectCountryAndEmoji(range, number) {
   return { emojiId };
 }
 
+// ==================== EKSTRAKSI OTP SEMUA BAHASA ====================
 function extractOtp(raw) {
-  let m = raw.match(/(?:code|otp|kode|verification|vérification|pin|passcode)\D{0,10}(\d{3,8}(?:[-\s]\d{2,4})?)/i);
+  const clean = String(raw || "").replace(/<[^>]+>/g, "").trim();
+
+  // 1) Multibahasa: codul/cod/code/kode/verification/vérification/pin/passcode/código/codice/kód/bestätigungscode/رمز/كود/код/验证码/驗證碼/รหัส/mã xác minh/doğrulama
+  let m = clean.match(/(?:codul|cod|code|kode|verification|vérification|pin|passcode|código|codice|kód|bestätigungscode|رمز|كود|код|验证码|驗證碼|รหัส|mã xác minh|doğrulama)\D{0,12}(\d{3,8}(?:[-\s]\d{2,4})?)/i);
   if (m) return m[1].replace(/[-\s]/g, "");
-  m = raw.match(/<#>\s*([A-Z0-9]{1,3}[-\s]?\d{3,8})/i);
+
+  // 2) Format <#> 123-456
+  m = clean.match(/<#>\s*([A-Z0-9]{1,3}[-\s]?\d{3,8})/i);
   if (m) return m[1].replace(/\s/g, "");
-  const n = raw.match(/\b\d{4,8}\b/g);
-  if (n?.length) return n[n.length - 1];
-  m = raw.match(/\b([A-Z0-9]{5,8})\b/);
-  return m ? m[1] : raw.slice(0, 15);
+
+  // 3) Format [TikTok] 2426
+  m = clean.match(/\[[^\]]+\]\s*(\d{3,8}(?:[-\s]\d{2,4})?)/i);
+  if (m) return m[1].replace(/[-\s]/g, "");
+
+  // 4) Fallback angka universal: 199-252 atau 4-8 digit
+  const n = clean.match(/\b\d{3,4}[-\s]\d{2,4}\b|\b\d{4,8}\b/g);
+  if (n && n.length) return n[n.length - 1].replace(/[-\s]/g, "");
+
+  // 5) Fallback alfanumerik
+  m = clean.match(/\b([A-Z0-9]{5,8})\b/);
+  return m ? m[1] : clean.slice(0, 15);
 }
 
 // ==================== FORWARD OTP KE GRUP ====================
@@ -392,7 +399,6 @@ const setSession = async (env, id, data) => {
 };
 const clearSession = async (env, id) => env.DB.prepare("DELETE FROM bot_sessions WHERE user_id=?").bind(String(id)).run();
 
-// ==================== REPLY KEYBOARD MENU ====================
 function mainMenu() {
   return {
     keyboard: [
@@ -429,7 +435,6 @@ const showMenu = (env, chat, mid = null) => {
   return say(env, chat, text, mainMenu());
 };
 
-// ==================== STATISTIK /start ====================
 async function buildStartStats(env) {
   const total = await env.DB.prepare("SELECT COUNT(*) n FROM seen_sms").first();
   const panels = await env.DB.prepare("SELECT COUNT(*) n FROM panels WHERE enabled=1").first();
@@ -462,7 +467,6 @@ async function buildStartStats(env) {
   );
 }
 
-// ==================== CALLBACK ====================
 async function callback(q, env) {
   const uid = q.from.id, chat = q.message.chat.id, mid = q.message.message_id, data = q.data;
   await api(env, "answerCallbackQuery", { callback_query_id: q.id });
@@ -600,7 +604,6 @@ async function callback(q, env) {
 
   if (data === "bc_cancel") { await clearSession(env, uid); return showMenu(env, chat); }
 
-  // Auto BC
   if (data === "abc_start") {
     const rows = await env.DB.prepare("SELECT id FROM auto_broadcast").all();
     return say(env, chat, `⏰ <b>Auto Broadcast 24 Jam</b>\n\nTotal: <b>${rows.results.length}</b>`,
