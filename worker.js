@@ -19,9 +19,20 @@ export default {
     if (url.pathname === "/poll-now") { await pollAllPanels(env); return new Response("Polling executed."); }
     return new Response("Not found", { status: 404 });
   },
+
+  // ==================== OPSI B: LOOP 24x2.5s ====================
   async scheduled(e, env, ctx) {
-    ctx.waitUntil(pollAllPanels(env));
-    ctx.waitUntil(autoBroadcastDaily(env));
+    ctx.waitUntil((async () => {
+      for (let i = 0; i < 24; i++) {
+        try {
+          await pollAllPanels(env);
+        } catch (err) {
+          console.error("poll loop error", err);
+        }
+        if (i < 23) await new Promise(r => setTimeout(r, 2500));
+      }
+      await autoBroadcastDaily(env);
+    })());
   }
 };
 
@@ -29,7 +40,7 @@ function isWhatsApp(sender, sms) {
   return /whatsapp|\bwa\b|wabusiness|wa business|whats app/.test(`${sender || ""} ${sms || ""}`.toLowerCase());
 }
 
-// ==================== EMOJI PREMIUM (ikon tetap) ====================
+// ==================== EMOJI PREMIUM ====================
 const EMOJI = {
   wa:     { id: "5334998226636390258", fallback: "🟢" },
   prefix: { id: "5336972142066047577", fallback: "⚙️" },
@@ -87,7 +98,7 @@ const COUNTRY_EMOJI_ID = {
   '243':'5224398158724871677','244':'5294516785482062829','245':'5294409819321550432',
   '248':'5291891186074672309','249':'5294177148058228060','250':'5294191265615729158',
   '220':'5294399820637688352','222':'5294429743674840973','223':'5292086972158858331',
- 224:'5291892096607739008','225':'5293991322003200135','226':'5294153164960848949',
+  '224':'5291892096607739008','225':'5293991322003200135','226':'5294153164960848949',
   '227':'5291809418487290691','228':'5294097669688415562','230':'5294127824653797277',
   '231':'5291793810576137439','232':'5294494314213167952','235':'5291780728105753403',
   '236':'5294210571493724819','238':'5292203503211535593','239':'5292183188016222701',
@@ -240,7 +251,6 @@ function detectCountry(range, number) {
   if (p.startsWith("254")) return "KE"; return "ID";
 }
 
-// ==================== DETEKSI COUNTRY + EMOJI ID ====================
 function detectCountryAndEmoji(range, number) {
   const clean = String(number || "").replace(/\D/g, "");
   const r = (range || "").toLowerCase();
@@ -291,7 +301,6 @@ async function forwardOtp(data, env) {
   const flag = flagEmoji(country);
   const { emojiId: flagEmojiId } = detectCountryAndEmoji(range, number);
 
-  // pakai emoji premium untuk bendera kalau ada ID-nya, fallback ke bendera keyboard
   const flagHtml = flagEmojiId
     ? `<tg-emoji emoji-id="${flagEmojiId}">${flag}</tg-emoji>`
     : flag;
@@ -306,18 +315,14 @@ async function forwardOtp(data, env) {
     `${ce("prefix")} <b>Prefix:</b> ${escapeHtml(prefix)}`;
 
   const markup = {
-  inline_keyboard: [
-    [{
-      text: otpCode,
-      copy_text: { text: otpCode },
-      icon_custom_emoji_id: "5082628525303792441"
-    }],
-    [
-      { text: "📞 Number", url: numberUrl },
-      { text: "⚙️ METHOD", url: methodUrl }
+    inline_keyboard: [
+      [{ text: `🔒 ${otpCode}`, copy_text: { text: otpCode } }],
+      [
+        { text: "📞 Number", url: numberUrl },
+        { text: "⚙️ METHOD", url: methodUrl }
+      ]
     ]
-  ]
-};
+  };
 
   for (const g of groups.results) {
     await api(env, "sendMessage", {
@@ -387,81 +392,134 @@ const setSession = async (env, id, data) => {
 };
 const clearSession = async (env, id) => env.DB.prepare("DELETE FROM bot_sessions WHERE user_id=?").bind(String(id)).run();
 
+// ==================== REPLY KEYBOARD MENU ====================
 function mainMenu() {
-  return keyboard([
-    [["➕ Add Panel", "p_add"], ["📋 Daftar Panel", "p_list"]],
-    [["🧪 Test API", "p_test"], ["📊 Statistik", "stats"]],
-    [["➕ Add Grup OTP", "g_otp"], ["📋 Daftar Grup OTP", "gl_otp"]],
-    [["➕ Add Grup BC", "g_bc"], ["📋 Daftar Grup BC", "gl_bc"]],
-    [["📢 Broadcast", "bc_start"], ["⏰ Auto BC 24j", "abc_start"]],
-    [["🧪 Tes Forward", "test_fwd"], ["⚙️ Seting Link", "set_links"]]
-  ]);
+  return {
+    keyboard: [
+      [{ text: "➕ Add Panel" }, { text: "📋 Daftar Panel" }],
+      [{ text: "🧪 Test API" }, { text: "📊 Statistik" }],
+      [{ text: "➕ Add Grup OTP" }, { text: "📋 Daftar Grup OTP" }],
+      [{ text: "➕ Add Grup BC" }, { text: "📋 Daftar Grup BC" }],
+      [{ text: "📢 Broadcast" }, { text: "⏰ Auto BC 24j" }],
+      [{ text: "🧪 Tes Forward" }, { text: "⚙️ Seting Link" }]
+    ],
+    resize_keyboard: true,
+    one_time_keyboard: false,
+    is_persistent: true
+  };
 }
-const showMenu = (env, chat, mid = null) => {
-  const text = "⚙️ <b>EXE OTP PANEL</b>\n<i>Filter: WhatsApp Only 🟢</i>\n\nPilih menu:";
-  return mid ? edit(env, chat, mid, text, mainMenu()) : say(env, chat, text, mainMenu());
+
+const MENU_MAP = {
+  "➕ Add Panel": "p_add",
+  "📋 Daftar Panel": "p_list",
+  "🧪 Test API": "p_test",
+  "📊 Statistik": "stats",
+  "➕ Add Grup OTP": "g_otp",
+  "📋 Daftar Grup OTP": "gl_otp",
+  "➕ Add Grup BC": "g_bc",
+  "📋 Daftar Grup BC": "gl_bc",
+  "📢 Broadcast": "bc_start",
+  "⏰ Auto BC 24j": "abc_start",
+  "🧪 Tes Forward": "test_fwd",
+  "⚙️ Seting Link": "set_links"
 };
 
+const showMenu = (env, chat, mid = null) => {
+  const text = "⚙️ <b>EXE OTP PANEL</b>\n<i>Filter: WhatsApp Only 🟢</i>\n\nPilih menu di bawah:";
+  return say(env, chat, text, mainMenu());
+};
+
+// ==================== STATISTIK /start ====================
+async function buildStartStats(env) {
+  const total = await env.DB.prepare("SELECT COUNT(*) n FROM seen_sms").first();
+  const panels = await env.DB.prepare("SELECT COUNT(*) n FROM panels WHERE enabled=1").first();
+  const groupsOtp = await env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='otp'").first();
+  const groupsBc = await env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='bc'").first();
+
+  const recent = await env.DB.prepare(
+    "SELECT sms_id FROM seen_sms ORDER BY created_at DESC LIMIT 200"
+  ).all();
+
+  const countryCount = {};
+  for (const row of recent.results) {
+    const m = row.sms_id.match(/_(\d{6,})_/);
+    if (!m) continue;
+    const num = m[1];
+    const c = detectCountry("", num);
+    countryCount[c] = (countryCount[c] || 0) + 1;
+  }
+  const topCountries = Object.entries(countryCount).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topText = topCountries.length
+    ? topCountries.map(([c, n], i) => `${i + 1}. ${flagEmoji(c)} #${c} — ${n} OTP`).join("\n")
+    : "Belum ada data.";
+
+  return (
+    `📊 <b>EXE OTP PANEL — Statistik</b>\n\n` +
+    `🧾 Total OTP terkirim: <b>${total.n}</b>\n` +
+    `📡 Panel aktif: <b>${panels.n}</b>\n` +
+    `👥 Grup OTP: <b>${groupsOtp.n}</b> | Grup BC: <b>${groupsBc.n}</b>\n\n` +
+    `🌍 <b>Top Negara:</b>\n${topText}`
+  );
+}
+
+// ==================== CALLBACK ====================
 async function callback(q, env) {
   const uid = q.from.id, chat = q.message.chat.id, mid = q.message.message_id, data = q.data;
   await api(env, "answerCallbackQuery", { callback_query_id: q.id });
   if (!isAdmin(uid, env)) return;
-  if (data === "menu" || data === "cancel") { await clearSession(env, uid); return showMenu(env, chat, mid); }
+  if (data === "menu" || data === "cancel") { await clearSession(env, uid); return showMenu(env, chat); }
 
   if (data === "test_fwd") {
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='otp'").all();
-    if (!groups.results.length) return edit(env, chat, mid, "❌ Belum ada Grup OTP.", keyboard([[["⬅️ Menu", "menu"]]]));
-    await edit(env, chat, mid, `⏳ Mengirim tes ke ${groups.results.length} grup...`, keyboard([[["⬅️ Menu", "menu"]]]));
+    if (!groups.results.length) return say(env, chat, "❌ Belum ada Grup OTP.", mainMenu());
     const methodUrl = await getSetting(env, "method_url", "https://t.me/your_method");
     const numberBase = await getSetting(env, "number_url", "https://wa.me/");
     const flagHtml = `<tg-emoji emoji-id="5224405893960969756">🇮🇩</tg-emoji>`;
     const text = `<b>${flagHtml} ${ce("wa")} 6281234567890 #ID</b>\n${ce("prefix")} <b>Prefix:</b> 628123`;
     const markup = {
-  inline_keyboard: [
-    [{ text: `🔒 99072`, copy_text: { text: "99072" } }],
-    [{ text: "📞 Number", url: `${numberBase}6281234567890` }, { text: "⚙️ METHOD", url: methodUrl }]
-  ]
-};
+      inline_keyboard: [
+        [{ text: `🔒 99072`, copy_text: { text: "99072" } }],
+        [{ text: "📞 Number", url: `${numberBase}6281234567890` }, { text: "⚙️ METHOD", url: methodUrl }]
+      ]
+    };
     let sent = 0, failed = 0;
     for (const g of groups.results) {
       const r = await api(env, "sendMessage", { chat_id: g.chat_id, text, parse_mode: "HTML", reply_markup: markup });
       if (r.ok) sent++; else failed++;
     }
-    return edit(env, chat, mid, `🧪 <b>Tes Forward Selesai</b>\n\n✅ Berhasil: ${sent}\n❌ Gagal: ${failed}`, keyboard([[["⬅️ Menu", "menu"]]]));
+    return say(env, chat, `🧪 <b>Tes Forward Selesai</b>\n\n✅ Berhasil: ${sent}\n❌ Gagal: ${failed}`, mainMenu());
   }
 
   if (data === "set_links") {
     const m = await getSetting(env, "method_url", "-");
     const n = await getSetting(env, "number_url", "https://wa.me/");
-    return edit(env, chat, mid,
-      `⚙️ <b>Seting Link</b>\n\n` +
-      `⚙️ METHOD: <code>${escapeHtml(m)}</code>\n` +
-      `📞 NUMBER: <code>${escapeHtml(n)}</code>`,
+    return say(env, chat,
+      `⚙️ <b>Seting Link</b>\n\n⚙️ METHOD: <code>${escapeHtml(m)}</code>\n📞 NUMBER: <code>${escapeHtml(n)}</code>`,
       keyboard([
         [["✏️ Ubah METHOD", "set_method_url"]],
         [["✏️ Ubah NUMBER", "set_number_url"]],
         [["⬅️ Menu", "menu"]]
       ]));
   }
-  if (data === "set_method_url") { await setSession(env, uid, { step: "set_method_url" }); return edit(env, chat, mid, "Kirim URL METHOD:", keyboard([[["❌ Batal", "cancel"]]])); }
-  if (data === "set_number_url") { await setSession(env, uid, { step: "set_number_url" }); return edit(env, chat, mid, "Kirim base URL NUMBER (contoh: <code>https://wa.me/</code> atau <code>https://panelmu.com/num/</code>):", keyboard([[["❌ Batal", "cancel"]]])); }
+  if (data === "set_method_url") { await setSession(env, uid, { step: "set_method_url" }); return say(env, chat, "Kirim URL METHOD:", keyboard([[["❌ Batal", "cancel"]]])); }
+  if (data === "set_number_url") { await setSession(env, uid, { step: "set_number_url" }); return say(env, chat, "Kirim base URL NUMBER:", keyboard([[["❌ Batal", "cancel"]]])); }
 
-  if (data === "p_add") { await setSession(env, uid, { step: "panel_name" }); return edit(env, chat, mid, "Kirim nama panel:", keyboard([[["❌ Batal", "cancel"]]])); }
+  if (data === "p_add") { await setSession(env, uid, { step: "panel_name" }); return say(env, chat, "Kirim nama panel:", keyboard([[["❌ Batal", "cancel"]]])); }
 
   if (data === "p_list" || data === "p_test") {
     const rows = await env.DB.prepare("SELECT id,name,enabled,provider_type FROM panels ORDER BY id DESC").all();
-    if (!rows.results.length) return edit(env, chat, mid, "Belum ada panel.", keyboard([[["⬅️ Menu", "menu"]]]));
+    if (!rows.results.length) return say(env, chat, "Belum ada panel.", mainMenu());
     const buttons = rows.results.map(p => [[`${p.enabled ? "🟢" : "🔴"} ${p.name} (${p.provider_type})`, data === "p_test" ? `test:${p.id}` : `detail:${p.id}`]]);
     buttons.push([["⬅️ Menu", "menu"]]);
-    return edit(env, chat, mid, data === "p_test" ? "Pilih panel untuk tes:" : "Daftar panel:", keyboard(buttons));
+    return say(env, chat, data === "p_test" ? "Pilih panel untuk tes:" : "Daftar panel:", keyboard(buttons));
   }
 
   if (data.startsWith("detail:")) {
     const pid = Number(data.split(":")[1]);
     const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
-    if (!p) return showMenu(env, chat, mid);
+    if (!p) return showMenu(env, chat);
     const map = parseMap(p);
-    return edit(env, chat, mid,
+    return say(env, chat,
       `<b>${escapeHtml(p.name)}</b>\nProvider: ${escapeHtml(p.provider_type)}\nURL: ${escapeHtml(p.url)}\nAPI Key: ${p.api_key ? "✅ ada" : "❌ kosong"}\nStatus: ${p.enabled ? "Aktif" : "Nonaktif"}\n🧩 Mapping: <code>${escapeHtml(JSON.stringify(map || {}))}</code>`,
       keyboard([[[p.enabled ? "Nonaktifkan" : "Aktifkan", `toggle:${pid}`]], [["🧩 JSON Mapping", `jsonmap:${pid}`]], [["🧪 Test", `test:${pid}`]], [["🗑 Hapus", `delete:${pid}`]], [["⬅️ Kembali", "p_list"]]]));
   }
@@ -469,69 +527,64 @@ async function callback(q, env) {
   if (data.startsWith("jsonmap:")) {
     const pid = Number(data.split(":")[1]);
     await setSession(env, uid, { step: "jsonmap_input", panel_id: pid });
-    return edit(env, chat, mid, `🧩 Kirim JSON mapping baru:\n<code>{"array_path":"items","sender":"sender_id","number":"number","sms":"sms","range":"range_name","rate":"rate","timestamp":"received_at"}</code>`, keyboard([[["❌ Batal", "cancel"]]]));
+    return say(env, chat, `🧩 Kirim JSON mapping baru:\n<code>{"array_path":"items","sender":"sender_id","number":"number","sms":"sms","range":"range_name","rate":"rate","timestamp":"received_at"}</code>`, keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   if (data.startsWith("test:")) {
     const pid = Number(data.split(":")[1]);
     const p = await env.DB.prepare("SELECT * FROM panels WHERE id=?").bind(pid).first();
     if (!p) return say(env, chat, "Panel tidak ditemukan.");
-    await edit(env, chat, mid, `⏳ Testing <b>${escapeHtml(p.name)}</b>...`, keyboard([[["⬅️ Menu", "menu"]]]));
     const res = await testPanel(p, env);
     await env.DB.prepare("INSERT INTO panel_checks(panel_id,status) VALUES(?,?)").bind(pid, res.status).run();
-    return edit(env, chat, mid, `🧪 <b>${escapeHtml(p.name)}</b>\nStatus: <b>${res.status}</b>\nHTTP: ${res.code}\n${escapeHtml(res.info)}`,
+    return say(env, chat, `🧪 <b>${escapeHtml(p.name)}</b>\nStatus: <b>${res.status}</b>\nHTTP: ${res.code}\n${escapeHtml(res.info)}`,
       keyboard([[["🔁 Test Lagi", `test:${pid}`]], [["⬅️ Menu", "menu"]]]));
   }
 
-  if (data.startsWith("toggle:")) { const pid = Number(data.split(":")[1]); await env.DB.prepare("UPDATE panels SET enabled=1-enabled WHERE id=?").bind(pid).run(); return showMenu(env, chat, mid); }
+  if (data.startsWith("toggle:")) { const pid = Number(data.split(":")[1]); await env.DB.prepare("UPDATE panels SET enabled=1-enabled WHERE id=?").bind(pid).run(); return showMenu(env, chat); }
   if (data.startsWith("delete:")) {
     const pid = Number(data.split(":")[1]);
     await env.DB.prepare("DELETE FROM panel_checks WHERE panel_id=?").bind(pid).run();
     await env.DB.prepare("DELETE FROM panels WHERE id=?").bind(pid).run();
-    return showMenu(env, chat, mid);
+    return showMenu(env, chat);
   }
 
   if (data.startsWith("prov:")) {
     const s = await getSession(env, uid);
-    if (!s || s.step !== "panel_provider") return showMenu(env, chat, mid);
+    if (!s || s.step !== "panel_provider") return showMenu(env, chat);
     const tpl = PROVIDER_TEMPLATES[data.slice(5)];
-    if (!tpl) return showMenu(env, chat, mid);
+    if (!tpl) return showMenu(env, chat);
     if (tpl.map) {
       await setSession(env, uid, { step: "panel_apikey_new", name: s.name, url: s.url, provider_type: tpl.provider, json_map: tpl.map });
-      return edit(env, chat, mid, `Provider: <b>${escapeHtml(tpl.label)}</b>\n🧩 Mapping otomatis terisi.\n\nKirim API Key:`, keyboard([[["❌ Batal", "cancel"]]]));
+      return say(env, chat, `Provider: <b>${escapeHtml(tpl.label)}</b>\n🧩 Mapping otomatis terisi.\n\nKirim API Key:`, keyboard([[["❌ Batal", "cancel"]]]));
     }
     await setSession(env, uid, { step: "panel_jsonmap_new", name: s.name, url: s.url, provider_type: "custom_json" });
-    return edit(env, chat, mid, "Kirim <b>JSON Mapping</b>:", keyboard([[["❌ Batal", "cancel"]]]));
+    return say(env, chat, "Kirim <b>JSON Mapping</b>:", keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   if (data === "g_otp" || data === "g_bc") {
     await setSession(env, uid, { step: "group_id", group_type: data === "g_otp" ? "otp" : "bc" });
-    return edit(env, chat, mid, "Kirim ID grup Telegram:", keyboard([[["❌ Batal", "cancel"]]]));
+    return say(env, chat, "Kirim ID grup Telegram:", keyboard([[["❌ Batal", "cancel"]]]));
   }
   if (data === "gl_otp" || data === "gl_bc") {
     const type = data === "gl_otp" ? "otp" : "bc";
     const rows = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type=? ORDER BY id DESC").bind(type).all();
     const list = rows.results.map((x, i) => `${i + 1}. <code>${escapeHtml(x.chat_id)}</code>`).join("\n");
-    return edit(env, chat, mid, `<b>Grup ${type.toUpperCase()}</b>\n\n${list || "Belum ada."}`, keyboard([[["⬅️ Menu", "menu"]]]));
+    return say(env, chat, `<b>Grup ${type.toUpperCase()}</b>\n\n${list || "Belum ada."}`, mainMenu());
   }
 
   if (data === "stats") {
-    const [p, g, b] = await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) n FROM panels").first(),
-      env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='otp'").first(),
-      env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='bc'").first()
-    ]);
-    return edit(env, chat, mid, `📊 <b>Statistik</b>\n\nPanel: ${p.n}\nGrup OTP: ${g.n}\nGrup BC: ${b.n}`, keyboard([[["⬅️ Menu", "menu"]]]));
+    const text = await buildStartStats(env);
+    return say(env, chat, text, mainMenu());
   }
 
   if (data === "bc_start") {
     await setSession(env, uid, { step: "broadcast" });
-    return edit(env, chat, mid, "📢 Kirim teks/foto/dokumen/album untuk broadcast:", keyboard([[["❌ Batal", "cancel"]]]));
+    return say(env, chat, "📢 Kirim teks/foto/dokumen/album untuk broadcast:", keyboard([[["❌ Batal", "cancel"]]]));
   }
 
   if (data === "bc_send") {
     const s = await getSession(env, uid);
-    if (!s || s.step !== "bc_confirm") return showMenu(env, chat, mid);
+    if (!s || s.step !== "bc_confirm") return showMenu(env, chat);
     await setSession(env, uid, { step: "bc_sending" });
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
     let sent = 0, failed = 0;
@@ -542,40 +595,40 @@ async function callback(q, env) {
       if (r.ok) sent++; else failed++;
     }
     await clearSession(env, uid);
-    return edit(env, chat, mid, `📢 <b>Broadcast selesai</b>\n\n✅ Berhasil: ${sent}\n❌ Gagal: ${failed}`, keyboard([[["⬅️ Menu", "menu"]]]));
+    return say(env, chat, `📢 <b>Broadcast selesai</b>\n\n✅ Berhasil: ${sent}\n❌ Gagal: ${failed}`, mainMenu());
   }
 
-  if (data === "bc_cancel") { await clearSession(env, uid); return showMenu(env, chat, mid); }
+  if (data === "bc_cancel") { await clearSession(env, uid); return showMenu(env, chat); }
 
   // Auto BC
   if (data === "abc_start") {
     const rows = await env.DB.prepare("SELECT id FROM auto_broadcast").all();
-    return edit(env, chat, mid, `⏰ <b>Auto Broadcast 24 Jam</b>\n\nTotal: <b>${rows.results.length}</b>`,
+    return say(env, chat, `⏰ <b>Auto Broadcast 24 Jam</b>\n\nTotal: <b>${rows.results.length}</b>`,
       keyboard([[["➕ Tambah Auto BC", "abc_add"]], [["📋 Daftar Auto BC", "abc_list"]], [["⬅️ Menu", "menu"]]]));
   }
   if (data === "abc_add") {
     await setSession(env, uid, { step: "abc_message" });
-    return edit(env, chat, mid, "⏰ Kirim pesan yang akan di-auto-broadcast tiap 24 jam:", keyboard([[["❌ Batal", "cancel"]]]));
+    return say(env, chat, "⏰ Kirim pesan yang akan di-auto-broadcast tiap 24 jam:", keyboard([[["❌ Batal", "cancel"]]]));
   }
   if (data === "abc_list") {
     const rows = await env.DB.prepare("SELECT id,interval_hours,last_run,enabled FROM auto_broadcast ORDER BY id DESC").all();
-    if (!rows.results.length) return edit(env, chat, mid, "Belum ada Auto BC.", keyboard([[["➕ Tambah", "abc_add"]], [["⬅️ Kembali", "abc_start"]]]));
+    if (!rows.results.length) return say(env, chat, "Belum ada Auto BC.", keyboard([[["➕ Tambah", "abc_add"]], [["⬅️ Kembali", "abc_start"]]]));
     const buttons = rows.results.map(r => [[`${r.enabled ? "🟢" : "🔴"} #${r.id} • ${r.interval_hours || 24}j • ${r.last_run || "-"}`, `abc_detail:${r.id}`]]);
     buttons.push([["⬅️ Kembali", "abc_start"]]);
-    return edit(env, chat, mid, "📋 <b>Daftar Auto BC</b>", keyboard(buttons));
+    return say(env, chat, "📋 <b>Daftar Auto BC</b>", keyboard(buttons));
   }
   if (data.startsWith("abc_detail:")) {
     const aid = Number(data.split(":")[1]);
     const r = await env.DB.prepare("SELECT * FROM auto_broadcast WHERE id=?").bind(aid).first();
-    if (!r) return showMenu(env, chat, mid);
-    return edit(env, chat, mid, `<b>Auto BC #${r.id}</b>\nInterval: ${r.interval_hours}j\nLast run: ${r.last_run || "-"}\nStatus: ${r.enabled ? "Aktif" : "Nonaktif"}`,
+    if (!r) return showMenu(env, chat);
+    return say(env, chat, `<b>Auto BC #${r.id}</b>\nInterval: ${r.interval_hours}j\nLast run: ${r.last_run || "-"}\nStatus: ${r.enabled ? "Aktif" : "Nonaktif"}`,
       keyboard([[["🔄 Toggle", `abc_toggle:${aid}`]], [["🕒 Kirim Sekarang", `abc_run:${aid}`]], [["🗑 Hapus", `abc_delete:${aid}`]], [["⬅️ Kembali", "abc_list"]]]));
   }
-  if (data.startsWith("abc_toggle:")) { await env.DB.prepare("UPDATE auto_broadcast SET enabled=1-enabled WHERE id=?").bind(Number(data.split(":")[1])).run(); return edit(env, chat, mid, "✅ Status diubah.", keyboard([[["⬅️ Kembali", "abc_list"]]])); }
+  if (data.startsWith("abc_toggle:")) { await env.DB.prepare("UPDATE auto_broadcast SET enabled=1-enabled WHERE id=?").bind(Number(data.split(":")[1])).run(); return say(env, chat, "✅ Status diubah.", keyboard([[["⬅️ Kembali", "abc_list"]]])); }
   if (data.startsWith("abc_run:")) {
     const aid = Number(data.split(":")[1]);
     const r = await env.DB.prepare("SELECT * FROM auto_broadcast WHERE id=?").bind(aid).first();
-    if (!r) return edit(env, chat, mid, "Tidak ditemukan.", keyboard([[["⬅️ Kembali", "abc_list"]]]));
+    if (!r) return say(env, chat, "Tidak ditemukan.", keyboard([[["⬅️ Kembali", "abc_list"]]]));
     const groups = await env.DB.prepare("SELECT chat_id FROM groups WHERE group_type='bc'").all();
     let sent = 0;
     for (const g of groups.results) {
@@ -583,24 +636,39 @@ async function callback(q, env) {
       if (res.ok) sent++;
     }
     await env.DB.prepare("UPDATE auto_broadcast SET last_run=CURRENT_TIMESTAMP WHERE id=?").bind(aid).run();
-    return edit(env, chat, mid, `🕒 Force Run #${aid}\n✅ Terkirim: ${sent}`, keyboard([[["⬅️ Kembali", "abc_list"]]]));
+    return say(env, chat, `🕒 Force Run #${aid}\n✅ Terkirim: ${sent}`, keyboard([[["⬅️ Kembali", "abc_list"]]]));
   }
-  if (data.startsWith("abc_delete:")) { await env.DB.prepare("DELETE FROM auto_broadcast WHERE id=?").bind(Number(data.split(":")[1])).run(); return edit(env, chat, mid, "🗑 Dihapus.", keyboard([[["⬅️ Kembali", "abc_list"]]])); }
+  if (data.startsWith("abc_delete:")) { await env.DB.prepare("DELETE FROM auto_broadcast WHERE id=?").bind(Number(data.split(":")[1])).run(); return say(env, chat, "🗑 Dihapus.", keyboard([[["⬅️ Kembali", "abc_list"]]])); }
   if (data === "abc_save") {
     const s = await getSession(env, uid);
-    if (!s || s.step !== "abc_confirm") return showMenu(env, chat, mid);
+    if (!s || s.step !== "abc_confirm") return showMenu(env, chat);
     await env.DB.prepare("INSERT INTO auto_broadcast(chat_id,message_id,interval_hours,enabled) VALUES(?,?,24,1)").bind(s.source_chat, s.source_message_id).run();
     await clearSession(env, uid);
-    return edit(env, chat, mid, "✅ Auto BC 24 jam disimpan.", keyboard([[["⬅️ Menu", "menu"]]]));
+    return say(env, chat, "✅ Auto BC 24 jam disimpan.", mainMenu());
   }
-  if (data === "abc_cancel") { await clearSession(env, uid); return showMenu(env, chat, mid); }
+  if (data === "abc_cancel") { await clearSession(env, uid); return showMenu(env, chat); }
 }
 
 async function message(m, env) {
   const uid = m.from.id, chat = m.chat.id;
-  if (m.text === "/start") { if (!isAdmin(uid, env)) return say(env, chat, "Akses ditolak."); await clearSession(env, uid); return showMenu(env, chat); }
-  if (m.text === "/cancel") { if (!isAdmin(uid, env)) return; await clearSession(env, uid); return say(env, chat, "Dibatalkan.", mainMenu()); }
+
+  if (m.text === "/start") {
+    if (!isAdmin(uid, env)) return say(env, chat, "Akses ditolak.");
+    await clearSession(env, uid);
+    const text = await buildStartStats(env);
+    return say(env, chat, text, mainMenu());
+  }
+
   if (!isAdmin(uid, env) || m.chat.type !== "private") return;
+
+  if (m.text === "/cancel") { await clearSession(env, uid); return say(env, chat, "Dibatalkan.", mainMenu()); }
+
+  const menuCb = MENU_MAP[m.text];
+  if (menuCb) {
+    await clearSession(env, uid);
+    return callback({ id: "0", from: m.from, message: m, data: menuCb }, env);
+  }
+
   const s = await getSession(env, uid); if (!s) return;
 
   if (s.step === "broadcast" && m.media_group_id) {
