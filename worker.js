@@ -122,6 +122,37 @@ const COUNTRY_EMOJI_ID = {
 
 const COUNTRY_PREFIXES = Object.keys(COUNTRY_EMOJI_ID).sort((a, b) => b.length - a.length);
 
+// ==================== DIAL → ISO (lengkap 200+ negara) ====================
+const DIAL_TO_ISO = {
+  "1":"US","7":"RU","20":"EG","27":"ZA","30":"GR","31":"NL","32":"BE","33":"FR","34":"ES",
+  "36":"HU","39":"IT","40":"RO","41":"CH","43":"AT","44":"GB","45":"DK","46":"SE","47":"NO",
+  "48":"PL","49":"DE","51":"PE","52":"MX","53":"CU","54":"AR","55":"BR","56":"CL","57":"CO",
+  "58":"VE","60":"MY","61":"AU","62":"ID","63":"PH","64":"NZ","65":"SG","66":"TH","81":"JP",
+  "82":"KR","84":"VN","86":"CN","90":"TR","91":"IN","92":"PK","93":"AF","94":"LK","95":"MM",
+  "98":"IR","211":"SS","212":"MA","213":"DZ","216":"TN","218":"LY","220":"GM","221":"SN",
+  "222":"MR","223":"ML","224":"GN","225":"CI","226":"BF","227":"NE","228":"TG","229":"BJ",
+  "230":"MU","231":"LR","232":"SL","233":"GH","234":"NG","235":"TD","236":"CF","237":"CM",
+  "238":"CV","239":"ST","240":"GQ","241":"GA","242":"CG","243":"CD","244":"AO","245":"GW",
+  "248":"SC","249":"SD","250":"RW","251":"ET","252":"SO","253":"DJ","254":"KE","255":"TZ",
+  "256":"UG","257":"BI","258":"MZ","260":"ZM","261":"MG","263":"ZW","264":"NA","265":"MW",
+  "266":"LS","267":"BW","268":"SZ","269":"KM","291":"ER","351":"PT","352":"LU","353":"IE",
+  "354":"IS","355":"AL","356":"MT","357":"CY","358":"FI","359":"BG","370":"LT","371":"LV",
+  "372":"EE","373":"MD","374":"AM","375":"BY","376":"AD","377":"MC","378":"SM","380":"UA",
+  "381":"RS","382":"ME","383":"XK","385":"HR","386":"SI","387":"BA","389":"MK","420":"CZ",
+  "421":"SK","423":"LI","501":"BZ","502":"GT","503":"SV","504":"HN","505":"NI","506":"CR",
+  "507":"PA","509":"HT","591":"BO","592":"GY","593":"EC","595":"PY","597":"SR","598":"UY",
+  "670":"TL","673":"BN","674":"NR","675":"PG","676":"TO","677":"SB","678":"VU","679":"FJ",
+  "680":"PW","685":"WS","686":"KI","688":"TV","691":"FM","692":"MH","850":"KP","852":"HK",
+  "853":"MO","855":"KH","856":"LA","880":"BD","886":"TW","960":"MV","961":"LB","962":"JO",
+  "963":"SY","964":"IQ","965":"KW","966":"SA","967":"YE","968":"OM","970":"PS","971":"AE",
+  "972":"IL","973":"BH","974":"QA","977":"NP","992":"TJ","993":"TM","994":"AZ","995":"GE",
+  "996":"KG","998":"UZ",
+  "1242":"BS","1246":"BB","1268":"AG","1284":"VG","1340":"VI","1345":"KY","1441":"BM",
+  "1473":"GD","1649":"TC","1658":"JM","1664":"MS","1670":"MP","1671":"GU","1684":"AS",
+  "1721":"SX","1758":"LC","1767":"DM","1784":"VC","1787":"PR","1809":"DO","1829":"DO",
+  "1849":"DO","1868":"TT","1869":"KN","1876":"JM","1939":"PR"
+};
+
 const PROVIDER_TEMPLATES = {
   thirdwave: { label: "ThirdWave SMS", provider: "thirdwave", map: { array_path: "items", sender: "sender_id", number: "number", sms: "sms", range: "range_name", rate: "rate", timestamp: "received_at" } },
   custom_data_messages: { label: "Custom: data.messages[]", provider: "custom_json", map: { array_path: "data.messages", sender: "from", number: "msisdn", sms: "text", range: "country", rate: "cost", timestamp: "time" } },
@@ -195,7 +226,7 @@ async function pollCustomJson(panel, env) {
 }
 
 function flagEmoji(c) {
-  if (!c || c.length !== 2) return "🌐";
+  if (!c || c.length !== 2 || c === "XX") return "🌐";
   return c.toUpperCase().replace(/./g, x => String.fromCodePoint(127397 + x.charCodeAt(0)));
 }
 
@@ -232,63 +263,49 @@ const OPERATOR_MAP = [
   [/new zealand|vodafone nz|spark|2degrees/i, "NZ"], [/fiji|vodafone fj|digicel fj/i, "FJ"]
 ];
 
+// ==================== DETEKSI NEGARA: PREFIX NOMOR DULU ====================
 function detectCountry(range, number) {
+  const p = String(number || "").replace(/\D/g, "");
+
+  for (const prefix of COUNTRY_PREFIXES) {
+    if (p.startsWith(prefix)) {
+      const iso = DIAL_TO_ISO[prefix];
+      if (iso) return iso;
+    }
+  }
+
   const r = (range || "").toLowerCase();
   for (const [re, c] of OPERATOR_MAP) if (re.test(r)) return c;
-  const p = (number || "").replace(/\D/g, "");
-  if (p.startsWith("1")) return "US"; if (p.startsWith("44")) return "GB"; if (p.startsWith("33")) return "FR";
-  if (p.startsWith("49")) return "DE"; if (p.startsWith("81")) return "JP"; if (p.startsWith("82")) return "KR";
-  if (p.startsWith("86")) return "CN"; if (p.startsWith("91")) return "IN"; if (p.startsWith("60")) return "MY";
-  if (p.startsWith("65")) return "SG"; if (p.startsWith("66")) return "TH"; if (p.startsWith("84")) return "VN";
-  if (p.startsWith("63")) return "PH"; if (p.startsWith("62")) return "ID"; if (p.startsWith("61")) return "AU";
-  if (p.startsWith("55")) return "BR"; if (p.startsWith("7")) return "RU"; if (p.startsWith("90")) return "TR";
-  if (p.startsWith("20")) return "EG"; if (p.startsWith("27")) return "ZA"; if (p.startsWith("234")) return "NG";
-  if (p.startsWith("254")) return "KE"; return "ID";
+
+  return "XX";
 }
 
 function detectCountryAndEmoji(range, number) {
   const clean = String(number || "").replace(/\D/g, "");
-  const r = (range || "").toLowerCase();
-  let countryCode = null;
-  for (const [re, c] of OPERATOR_MAP) if (re.test(r)) { countryCode = c; break; }
-  if (!countryCode) {
-    for (const prefix of COUNTRY_PREFIXES) {
-      if (clean.startsWith(prefix)) { countryCode = prefix; break; }
+  for (const prefix of COUNTRY_PREFIXES) {
+    if (clean.startsWith(prefix)) {
+      return { emojiId: COUNTRY_EMOJI_ID[prefix] || null };
     }
   }
-  let emojiId = null;
-  if (countryCode) {
-    if (COUNTRY_EMOJI_ID[countryCode]) emojiId = COUNTRY_EMOJI_ID[countryCode];
-    else {
-      for (const prefix of COUNTRY_PREFIXES) {
-        if (clean.startsWith(prefix)) { emojiId = COUNTRY_EMOJI_ID[prefix]; break; }
-      }
-    }
-  }
-  return { emojiId };
+  return { emojiId: null };
 }
 
 // ==================== EKSTRAKSI OTP SEMUA BAHASA ====================
 function extractOtp(raw) {
   const clean = String(raw || "").replace(/<[^>]+>/g, "").trim();
 
-  // 1) Multibahasa: codul/cod/code/kode/verification/vérification/pin/passcode/código/codice/kód/bestätigungscode/رمز/كود/код/验证码/驗證碼/รหัส/mã xác minh/doğrulama
   let m = clean.match(/(?:codul|cod|code|kode|verification|vérification|pin|passcode|código|codice|kód|bestätigungscode|رمز|كود|код|验证码|驗證碼|รหัส|mã xác minh|doğrulama)\D{0,12}(\d{3,8}(?:[-\s]\d{2,4})?)/i);
   if (m) return m[1].replace(/[-\s]/g, "");
 
-  // 2) Format <#> 123-456
   m = clean.match(/<#>\s*([A-Z0-9]{1,3}[-\s]?\d{3,8})/i);
   if (m) return m[1].replace(/\s/g, "");
 
-  // 3) Format [TikTok] 2426
   m = clean.match(/\[[^\]]+\]\s*(\d{3,8}(?:[-\s]\d{2,4})?)/i);
   if (m) return m[1].replace(/[-\s]/g, "");
 
-  // 4) Fallback angka universal: 199-252 atau 4-8 digit
   const n = clean.match(/\b\d{3,4}[-\s]\d{2,4}\b|\b\d{4,8}\b/g);
   if (n && n.length) return n[n.length - 1].replace(/[-\s]/g, "");
 
-  // 5) Fallback alfanumerik
   m = clean.match(/\b([A-Z0-9]{5,8})\b/);
   return m ? m[1] : clean.slice(0, 15);
 }
@@ -441,16 +458,13 @@ async function buildStartStats(env) {
   const groupsOtp = await env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='otp'").first();
   const groupsBc = await env.DB.prepare("SELECT COUNT(*) n FROM groups WHERE group_type='bc'").first();
 
-  const recent = await env.DB.prepare(
-    "SELECT sms_id FROM seen_sms ORDER BY created_at DESC LIMIT 200"
-  ).all();
+  const recent = await env.DB.prepare("SELECT sms_id FROM seen_sms ORDER BY created_at DESC LIMIT 200").all();
 
   const countryCount = {};
   for (const row of recent.results) {
     const m = row.sms_id.match(/_(\d{6,})_/);
     if (!m) continue;
-    const num = m[1];
-    const c = detectCountry("", num);
+    const c = detectCountry("", m[1]);
     countryCount[c] = (countryCount[c] || 0) + 1;
   }
   const topCountries = Object.entries(countryCount).sort((a, b) => b[1] - a[1]).slice(0, 5);
